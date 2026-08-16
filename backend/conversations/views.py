@@ -1,0 +1,27 @@
+# conversations/views.py
+
+from rest_framework import generics, permissions
+from django.db.models import Q
+from .models import Message
+from .serializers import MessageSerializer
+
+class MessageListCreateView(generics.ListCreateAPIView):
+    serializer_class = MessageSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        user = self.request.user
+        bien_id = self.request.query_params.get('bien')
+        
+        queryset = Message.objects.filter(Q(sender=user) | Q(receiver=user))
+        if bien_id:
+            queryset = queryset.filter(bien_id=bien_id)
+        
+        return queryset.select_related('sender', 'receiver').order_by('created_at')
+
+    def perform_create(self, serializer):
+        """
+        Sauvegarde le message avec l'expéditeur = utilisateur connecté.
+        Le signal 'notify_new_message' s'occupera de l'email automatiquement.
+        """
+        serializer.save(sender=self.request.user)

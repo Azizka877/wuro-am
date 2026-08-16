@@ -1,0 +1,33 @@
+# Environnement Python
+venv/
+env/
+ENV/
+.venv/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# Django
+db.sqlite3
+db.sqlite3-journal
+*.sqlite3
+media/
+staticfiles/
+local_settings.py
+
+# Environnement
+.env
+.env.local
+.env.*.local
+
+# Migrations (optionnel : garde-les si tu veux les versionner)
+# */migrations/*.py
+# !*/migrations/__init__.py
+
+# Uploads locaux
+media/
+!media/.gitkeep
