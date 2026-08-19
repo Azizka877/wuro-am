@@ -1,19 +1,25 @@
-from rest_framework import viewsets, permissions, filters, generics
+import os
+import requests
+from django.core.cache import cache
+from rest_framework import viewsets, permissions, filters, generics, status
 from rest_framework.decorators import action, api_view, permission_classes
 from rest_framework.response import Response
 from rest_framework.parsers import MultiPartParser, FormParser
 from django_filters.rest_framework import DjangoFilterBackend
-
-from .models import Bien, Localisation, Favori, Avis
+from django.db.models import Q
+from .models import Bien, Localisation, Favori, Avis, QuartierGuide, RendezVous, Alerte, Reservation, Disponibilite
 from .serializers import (
     BienListSerializer, BienDetailSerializer, 
     BienCreateUpdateSerializer, LocalisationSerializer, FavoriSerializer,
-    AvisSerializer
+    AvisSerializer, QuartierGuideSerializer, RendezVousSerializer, AlerteSerializer, ReservationSerializer, DisponibiliteSerializer
 )
 from .filters import BienFilter
 from conversations.models import Message
 from django.db.models import Q, Count, Sum ,Avg,  Case, When, Value, IntegerField
 from django.db.models.functions import Abs
+
+XOF_PAR_EUR = 655.957  # Parité fixe FCFA/EUR
+
 
 class LocalisationViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = Localisation.objects.all()
@@ -42,12 +48,20 @@ class FavoriViewSet(viewsets.ModelViewSet):
 
 
 class BienViewSet(viewsets.ModelViewSet):
-    parser_classes = [MultiPartParser, FormParser]
-    queryset = Bien.objects.all().select_related('localisation', 'agent', 'proprietaire').prefetch_related('images')
+    queryset = Bien.objects.filter(is_active=True).select_related('localisation', 'agent', 'proprietaire').prefetch_related('images')
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
     filterset_class = BienFilter
     search_fields = ['titre', 'description', 'localisation__ville', 'localisation__quartier']
     ordering_fields = ['prix', 'date_creation', 'surface']
+    
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        # Filtre pour le comparateur (ex: ?ids=1,2,3)
+        ids_param = self.request.query_params.get('ids')
+        if ids_param:
+            ids = [int(pk) for pk in ids_param.split(',') if pk.isdigit()]
+            queryset = queryset.filter(id__in=ids)
+        return queryset
     
     def get_serializer_class(self):
         if self.action == 'retrieve':
@@ -161,8 +175,8 @@ class BienViewSet(viewsets.ModelViewSet):
         # Analyser les préférences
         biens_favoris = [f.bien for f in favoris]
         
-        types_pref = list(set(b.type_bien for b in biens_favoris))
-        villes_pref = list(set(b.localisation.ville for b in biens_favoris if b.localisation))
+        types_pref = {b.type_bien for b in biens_favoris}
+        villes_pref = {b.localisation.ville for b in biens_favoris if b.localisation}
         prix_moyen = sum(b.prix for b in biens_favoris) / len(biens_favoris)
         surface_moyenne = sum(b.surface for b in biens_favoris) / len(biens_favoris)
         chambres_moyenne = sum(b.chambres for b in biens_favoris) / len(biens_favoris)
@@ -225,7 +239,88 @@ class BienViewSet(viewsets.ModelViewSet):
         
         serializer = BienListSerializer(biens_recommandes, many=True, context={'request': request})
         return Response(serializer.data)
+    
+    
+    
+  
+    
+    @action(detail=True, methods=['post'], permission_classes=[permissions.IsAuthenticated])
+    def supprimer(self, request, pk=None):
+        bien = self.get_object()
+        
+        # Vérification stricte : admin ou propriétaire/agent du bien
+        if not (request.user.is_staff or bien.agent == request.user or bien.proprietaire == request.user):
+            return Response(
+                {"detail": "Vous n'êtes pas autorisé à supprimer ce bien."},
+                status=status.HTTP_403_FORBIDDEN
+            )
+        
+        # Soft delete
+        bien.soft_delete()
+        
+        # Suppression des fichiers images du disque (optionnel mais propre)
+        for img in bien.images.all():
+            if img.image and os.path.isfile(img.image.path):
+                os.remove(img.image.path)
+            img.delete()
+        
+        # Si image principale stockée ailleurs, la nettoyer aussi
+        
+        return Response(
+            {"detail": "Le bien a été retiré avec succès."},
+            status=status.HTTP_200_OK
+        )
+    
+    @action(detail=False, methods=['get'], permission_classes=[permissions.IsAuthenticated])
+    def mes_biens_archives(self, request):
+        """Pour le dashboard : voir ses biens supprimés"""
+        biens = Bien.objects.filter(
+            is_active=False, 
+            agent=request.user
+        ).order_by('-deleted_at')
+        serializer = self.get_serializer(biens, many=True)
+        return Response(serializer.data)
+    
+    
+    
+    
+    
+    
+    
+    
+    
+    @action(detail=False, methods=['get'], url_path='taux-change',
+            permission_classes=[permissions.AllowAny])
+    def taux_change(self, request):
+        """
+        Retourne la valeur d'1 FCFA dans chaque devise.
+        Mis en cache 12h — les taux ne bougent pas vite.
+        """
+        taux = cache.get('taux_change')
 
+        if taux is None:
+            taux = {
+                'XOF': 1.0,
+                'EUR': 1 / XOF_PAR_EUR,
+            }
+            try:
+                resp = requests.get('https://open.er-api.com/v6/latest/EUR', timeout=5)
+                data = resp.json()
+                if data.get('result') == 'success':
+                    rates = data['rates']
+                    taux['USD'] = rates['USD'] / XOF_PAR_EUR
+                    taux['GBP'] = rates['GBP'] / XOF_PAR_EUR
+                else:
+                    raise ValueError('API error')
+            except Exception:
+                taux['USD'] = 1.08 / XOF_PAR_EUR
+                taux['GBP'] = 0.85 / XOF_PAR_EUR
+
+            cache.set('taux_change', taux, 60 * 60 * 12)
+
+        return Response(taux)
+    
+    
 
 class AvisViewSet(viewsets.ModelViewSet):
     serializer_class = AvisSerializer
@@ -241,3 +336,125 @@ class AvisViewSet(viewsets.ModelViewSet):
     
     def perform_create(self, serializer):
         serializer.save(auteur=self.request.user)
+
+
+
+class RendezVousViewSet(viewsets.ModelViewSet):
+    serializer_class = RendezVousSerializer
+    permission_classes = [permissions.IsAuthenticated]
+    
+    def get_queryset(self):
+        user = self.request.user
+        if user.is_staff:
+            return RendezVous.objects.all()
+        # Agent voit ses RDV, client voit ses RDV
+        return RendezVous.objects.filter(Q(agent=user) | Q(client=user))
+    
+    def perform_create(self, serializer):
+        bien_id = self.request.data.get('bien')
+        bien = Bien.objects.get(id=bien_id)
+        serializer.save(
+            client=self.request.user,
+            agent=bien.agent or bien.proprietaire
+        )
+    
+    @action(detail=True, methods=['post'])
+    def confirmer(self, request, pk=None):
+        rdv = self.get_object()
+        if rdv.agent != request.user and not request.user.is_staff:
+            return Response({"detail": "Non autorisé"}, status=403)
+        rdv.statut = 'confirme'
+        rdv.save()
+        return Response({"detail": "Rendez-vous confirmé"})
+    
+    @action(detail=True, methods=['post'])
+    def annuler(self, request, pk=None):
+        rdv = self.get_object()
+        if rdv.agent != request.user and rdv.client != request.user and not request.user.is_staff:
+            return Response({"detail": "Non autorisé"}, status=403)
+        rdv.statut = 'annule'
+        rdv.save()
+        return Response({"detail": "Rendez-vous annulé"})
+
+
+
+
+class QuartierGuideViewSet(viewsets.ReadOnlyModelViewSet):
+    queryset = QuartierGuide.objects.all()
+    serializer_class = QuartierGuideSerializer
+    lookup_field = 'slug'
+    
+    @action(detail=True, methods=['get'])
+    def biens(self, request, slug=None):
+        quartier = self.get_object()
+        biens = Bien.objects.filter(
+            localisation__ville__iexact=quartier.ville,
+            localisation__quartier__iexact=quartier.nom,
+            is_active=True
+        )
+        serializer = BienListSerializer(biens, many=True, context={'request': request})
+        return Response(serializer.data)
+    
+
+
+
+
+class AlerteViewSet(viewsets.ModelViewSet):
+    serializer_class = AlerteSerializer
+    permission_classes = [permissions.IsAuthenticated]
+    
+    def get_queryset(self):
+        return Alerte.objects.filter(user=self.request.user)
+    
+    def perform_create(self, serializer):
+        serializer.save(user=self.request.user)
+
+
+
+
+
+class DisponibiliteViewSet(viewsets.ReadOnlyModelViewSet):
+    serializer_class = DisponibiliteSerializer
+    permission_classes = [permissions.AllowAny]
+    pagination_class = None
+    
+    def get_queryset(self):
+        queryset = Disponibilite.objects.filter(est_reserve=False)
+        bien_id = self.request.query_params.get('bien')
+        if bien_id:
+            queryset = queryset.filter(bien_id=bien_id)
+        return queryset
+
+
+class ReservationViewSet(viewsets.ModelViewSet):
+    serializer_class = ReservationSerializer
+    permission_classes = [permissions.IsAuthenticated]
+    
+    def get_queryset(self):
+        user = self.request.user
+        if user.is_staff:
+            return Reservation.objects.all()
+        return Reservation.objects.filter(client=user)
+    
+    def perform_create(self, serializer):
+        serializer.save(client=self.request.user)
+    
+    @action(detail=True, methods=['post'])
+    def annuler(self, request, pk=None):
+        reservation = self.get_object()
+        if reservation.client != request.user and not request.user.is_staff:
+            return Response({"detail": "Non autorisé"}, status=403)
+        
+        # Libérer les dates
+        Disponibilite.objects.filter(
+            bien=reservation.bien,
+            date__range=[reservation.date_debut, reservation.date_fin]
+        ).update(est_reserve=False)
+        
+        reservation.statut = 'annule'
+        reservation.save()
+        return Response({"detail": "Réservation annulée"})
+
+
+
+

@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import Localisation, Bien, ImageBien, Favori
+from .models import Localisation, Bien, ImageBien, Favori, QuartierGuide
 
 class ImageBienInline(admin.TabularInline):
     model = ImageBien
@@ -20,3 +20,9 @@ class BienAdmin(admin.ModelAdmin):
 @admin.register(Favori)
 class FavoriAdmin(admin.ModelAdmin):
     list_display = ['user', 'bien', 'date_ajout']
+
+@admin.register(QuartierGuide)
+class QuartierGuideAdmin(admin.ModelAdmin):
+    list_display = ('nom', 'ville', 'securite', 'prix_moyen_m2')
+    list_filter = ('ville',)
+    search_fields = ('nom', 'ville')

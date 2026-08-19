@@ -1,5 +1,6 @@
 from django.db import models
 from django.contrib.auth import get_user_model
+from django.utils import timezone
 
 User = get_user_model()
 
@@ -47,17 +48,31 @@ class Bien(models.Model):
     est_featured = models.BooleanField(default=False)
     date_creation = models.DateTimeField(auto_now_add=True)
     date_modification = models.DateTimeField(auto_now=True)
+    video_url = models.URLField(blank=True, null=True)
     url_visite_virtuelle = models.URLField(
         blank=True, 
         null=True, 
         verbose_name="URL visite virtuelle (Matterport, Kuula...)"
     )
+    is_active = models.BooleanField(default=True, db_index=True)
+    deleted_at = models.DateTimeField(null=True, blank=True)
     
     class Meta:
         ordering = ['-date_creation']
     
     def __str__(self):
         return self.titre
+    
+    
+    def soft_delete(self):
+        self.is_active = False
+        self.deleted_at = timezone.now()
+        self.save(update_fields=['is_active', 'deleted_at', 'date_modification'])
+    
+    def restore(self):
+        self.is_active = True
+        self.deleted_at = None
+        self.save(update_fields=['is_active', 'deleted_at'])
 
 class ImageBien(models.Model):
     bien = models.ForeignKey(Bien, on_delete=models.CASCADE, related_name='images')
@@ -108,3 +123,123 @@ class Avis(models.Model):
     
     def __str__(self):
         return f"{self.auteur} → {self.bien.titre} ({self.note}★)"
+
+
+
+
+
+class RendezVous(models.Model):
+    STATUT_CHOICES = [
+        ('en_attente', 'En attente'),
+        ('confirme', 'Confirmé'),
+        ('annule', 'Annulé'),
+        ('termine', 'Terminé'),
+    ]
+    
+    bien = models.ForeignKey('Bien', on_delete=models.CASCADE, related_name='rendez_vous')
+    client = models.ForeignKey(User, on_delete=models.CASCADE, related_name='rdvs_client')
+    agent = models.ForeignKey(User, on_delete=models.CASCADE, related_name='rdvs_agent')
+    
+    date = models.DateField()
+    heure = models.TimeField()
+    notes = models.TextField(blank=True)
+    statut = models.CharField(max_length=20, choices=STATUT_CHOICES, default='en_attente')
+    
+    cree_le = models.DateTimeField(auto_now_add=True)
+    modifie_le = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        ordering = ['-date', '-heure']
+        verbose_name = 'Rendez-vous'
+        verbose_name_plural = 'Rendez-vous'
+        # Un agent ne peut pas avoir 2 RDV au même créneau
+        unique_together = ['agent', 'date', 'heure']
+    
+    def __str__(self):
+        return f"{self.client} → {self.bien.titre} ({self.date} {self.heure})"
+
+
+
+
+
+class QuartierGuide(models.Model):
+    nom = models.CharField(max_length=100)
+    slug = models.SlugField(unique=True)
+    ville = models.CharField(max_length=100)
+    description = models.TextField()
+    securite = models.PositiveSmallIntegerField(default=3, help_text="Note 1-5")
+    ecoles = models.TextField(blank=True, help_text="Écoles et universités à proximité")
+    transport = models.TextField(blank=True, help_text="Transport en commun, axes routiers")
+    prix_moyen_m2 = models.PositiveIntegerField(help_text="Prix moyen au m² en FCFA")
+    image = models.ImageField(upload_to='quartiers/', blank=True, null=True)
+    latitude = models.FloatField(null=True, blank=True, help_text="Ex: 14.6937 pour Dakar")
+    longitude = models.FloatField(null=True, blank=True, help_text="Ex: -17.4441 pour Dakar")
+    
+    class Meta:
+        ordering = ['ville', 'nom']
+        verbose_name = "Guide quartier"
+    
+    def __str__(self):
+        return f"{self.nom}, {self.ville}"
+    
+    @property
+    def biens_count(self):
+        return Bien.objects.filter(
+            localisation__ville__iexact=self.ville,
+            localisation__quartier__iexact=self.nom,
+            is_active=True
+        ).count()
+        
+        
+
+
+class Alerte(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='alertes')
+    type_bien = models.CharField(max_length=20, blank=True)
+    ville = models.CharField(max_length=100, blank=True)
+    prix_max = models.PositiveIntegerField(null=True, blank=True)
+    surface_min = models.PositiveIntegerField(null=True, blank=True)
+    telephone_whatsapp = models.CharField(max_length=20, blank=True)
+    cree_le = models.DateTimeField(auto_now_add=True)
+    
+    class Meta:
+        unique_together = ['user', 'type_bien', 'ville', 'prix_max']
+        
+
+
+
+
+class Disponibilite(models.Model):
+    bien = models.ForeignKey(Bien, on_delete=models.CASCADE, related_name='disponibilites')
+    date = models.DateField()
+    prix_nuit = models.PositiveIntegerField(help_text="Prix par nuit en FCFA")
+    est_reserve = models.BooleanField(default=False)
+    
+    class Meta:
+        unique_together = ['bien', 'date']
+        ordering = ['date']
+    
+    def __str__(self):
+        return f"{self.bien.titre} - {self.date} ({'Réservé' if self.est_reserve else 'Libre'})"
+
+
+class Reservation(models.Model):
+    STATUT_CHOICES = [
+        ('en_attente', 'En attente'),
+        ('confirme', 'Confirmé'),
+        ('annule', 'Annulé'),
+    ]
+    
+    bien = models.ForeignKey(Bien, on_delete=models.CASCADE, related_name='reservations')
+    client = models.ForeignKey(User, on_delete=models.CASCADE, related_name='reservations_client')
+    date_debut = models.DateField()
+    date_fin = models.DateField()
+    prix_total = models.PositiveIntegerField()
+    statut = models.CharField(max_length=20, choices=STATUT_CHOICES, default='en_attente')
+    cree_le = models.DateTimeField(auto_now_add=True)
+    
+    class Meta:
+        ordering = ['-cree_le']
+    
+    def __str__(self):
+        return f"{self.client} - {self.bien.titre} ({self.date_debut} au {self.date_fin})"
