@@ -2,6 +2,7 @@ import os
 from pathlib import Path
 from dotenv import load_dotenv
 from urllib.parse import urlparse
+from datetime import timedelta
 
 load_dotenv()
 
@@ -10,7 +11,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 SECRET_KEY = os.getenv('SECRET_KEY', 'django-insecure-change-me-in-production')
 DEBUG = os.getenv('DEBUG', 'True') == 'True'
 ALLOWED_HOSTS = os.getenv('ALLOWED_HOSTS', 'localhost').split(',')
-
+AUTH_COOKIE_DOMAIN = None if DEBUG else os.getenv('AUTH_COOKIE_DOMAIN', '.wuroam.com')
 # Applications
 INSTALLED_APPS = [
     'django.contrib.admin',
@@ -19,7 +20,7 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
-    
+    'rest_framework_simplejwt.token_blacklist',
     # Third party
     'rest_framework',
     'rest_framework_simplejwt',
@@ -32,6 +33,7 @@ INSTALLED_APPS = [
     'biens',
     'conversations',
      'paiements',
+     'contact',
 ]
 
 MIDDLEWARE = [
@@ -46,6 +48,8 @@ MIDDLEWARE = [
 ]
 
 ROOT_URLCONF = 'monagence.urls'
+WSGI_APPLICATION = 'monagence.wsgi.application'
+
 
 TEMPLATES = [
     {
@@ -63,7 +67,6 @@ TEMPLATES = [
     },
 ]
 
-WSGI_APPLICATION = 'monagence.wsgi.application'
 
 # ─── NEON POSTGRESQL ───
 tmp = urlparse(os.getenv('DATABASE_URL'))
@@ -79,15 +82,18 @@ DATABASES = {
         'OPTIONS': {
             'sslmode': 'require',
         },
-        # Important avec le pooler Neon : garde la connexion ouverte un peu
-        'CONN_MAX_AGE': 600,
+        # Neon suspend le compute (~5 min d'inactivité) et tue les sockets :
+        # connexion réutilisée max 60 s + health-check avant chaque réutilisation.
+        'CONN_MAX_AGE': 60,
+        'CONN_HEALTH_CHECKS': True,
     }
 }
 
 # Password validation
 AUTH_PASSWORD_VALIDATORS = [
     {'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator'},
-    {'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator'},
+    {'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator',
+     'OPTIONS': {'min_length': 10}},          # ← au lieu de 8
     {'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator'},
     {'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator'},
 ]
@@ -120,23 +126,26 @@ REST_FRAMEWORK = {
     ],
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
     'PAGE_SIZE': 12,
+    
     'DEFAULT_FILTER_BACKENDS': [
         'django_filters.rest_framework.DjangoFilterBackend',
         'rest_framework.filters.SearchFilter',
         'rest_framework.filters.OrderingFilter',
     ],
+    "DEFAULT_THROTTLE_RATES": {"auth": "10/min", "refresh": "30/min", 'contact': '10/hour',},
 }
 
 # CORS
 CORS_ALLOWED_ORIGINS = os.getenv('CORS_ALLOWED_ORIGINS', 'http://localhost:3000').split(',')
+CORS_ALLOW_CREDENTIALS = True
 
-# JWT
-from datetime import timedelta
 SIMPLE_JWT = {
-    'ACCESS_TOKEN_LIFETIME': timedelta(days=1),
-    'REFRESH_TOKEN_LIFETIME': timedelta(days=7),
+    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=15),   # court : fenêtre de vol minime
+    "REFRESH_TOKEN_LIFETIME": timedelta(days=7),
+    "ROTATE_REFRESH_TOKENS": True,                    # chaque usage invalide l'ancien
+    "BLACKLIST_AFTER_ROTATION": True,                 # l'ancien devient inutilisable
+    "UPDATE_LAST_LOGIN": True,
 }
-
 
 
 # PayDunya Configuration

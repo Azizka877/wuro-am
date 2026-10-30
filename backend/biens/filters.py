@@ -10,10 +10,11 @@ class BienFilter(django_filters.FilterSet):
     ville = django_filters.CharFilter(field_name='localisation__ville', lookup_expr='iexact')
     quartier = django_filters.CharFilter(field_name='localisation__quartier', lookup_expr='iexact')
     search = django_filters.CharFilter(method='filter_search')
-
+    type_transaction = django_filters.CharFilter(field_name='type_transaction')
+        
     class Meta:
         model = Bien
-        fields = ['type_bien', 'status', 'chambres', 'ville']
+        fields = ['type_bien', 'status', 'chambres', 'ville', 'type_transaction']
 
     def filter_search(self, queryset, name, value):
         if not value:

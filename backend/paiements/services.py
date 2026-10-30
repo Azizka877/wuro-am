@@ -1,6 +1,8 @@
 import os
 import requests
 import json
+from django.db import IntegrityError, transaction
+from biens.models import RendezVous  
 
 PAYDUNYA_BASE_URL = "https://app.paydunya.com/sandbox-api/v1"  # Sandbox
 # En production : "https://app.paydunya.com/api/v1"
@@ -40,8 +42,7 @@ def creer_facture_visite(paiement, return_url, cancel_url):
         }
     }
 
-    print("🔥 Headers envoyés:", {k: v[:10] + "..." for k, v in HEADERS.items()})
-    print("🔥 Payload:", json.dumps(payload, indent=2))
+    
 
     try:
         response = requests.post(
@@ -51,8 +52,7 @@ def creer_facture_visite(paiement, return_url, cancel_url):
             timeout=30
         )
         
-        print("🔥 Status HTTP:", response.status_code)
-        print("🔥 Réponse brute:", response.text[:500])
+        
         
         data = response.json()
         
@@ -64,12 +64,80 @@ def creer_facture_visite(paiement, return_url, cancel_url):
             }
         else:
             error_msg = data.get("response_text", "Erreur inconnue")
-            print("🔥 Erreur PayDunya:", error_msg)
             return {"success": False, "error": error_msg}
             
     except requests.exceptions.RequestException as e:
-        print("🔥 Exception réseau:", str(e))
         return {"success": False, "error": f"Erreur réseau: {str(e)}"}
     except Exception as e:
-        print("🔥 Exception:", str(e))
         return {"success": False, "error": f"Exception: {str(e)}"}
+    
+    
+def verifier_statut_paydunya(token):
+    """Vérifie le statut RÉEL d'une facture auprès de PayDunya (serveur → serveur).
+    Retourne 'completed', 'cancelled', 'pending', ... ou None si injoignable."""
+    if not token:
+        return None
+    try:
+        r = requests.get(
+            f"{PAYDUNYA_BASE_URL}/checkout-invoice/confirm/{token}",
+            headers=HEADERS,
+            timeout=30,
+        )
+        data = r.json()
+        # ⚠️ Le champ exact dépend de la réponse sandbox — teste avec une vraie facture sandbox
+        statut = (
+            data.get("status")
+            or data.get("invoice", {}).get("status")
+            or data.get("data", {}).get("invoice", {}).get("status")
+            or ""
+        )
+        return str(statut).lower() or None
+    except Exception:
+        return None
+    
+
+
+
+ # ⚠️ ADAPTE selon le rg de l'étape 0
+
+
+def creer_rdv_apres_paiement(paiement):
+    """Crée le RendezVous d'un paiement confirmé. IDEMPOTENT :
+    appelé 2× (webhook + statut), il ne crée jamais de doublon.
+    Retourne le RDV, ou None si le créneau a été pris entre-temps (→ remboursement)."""
+    if paiement.status != 'paye' or not paiement.date_visite:
+        return None
+
+    existant = RendezVous.objects.filter(
+        bien=paiement.bien, client=paiement.user,
+        date=paiement.date_visite, heure=paiement.heure_visite,
+        statut__in=['en_attente', 'confirme'],
+    ).first()
+    if existant:
+        return existant                     # déjà créé → ne rien faire
+
+    try:
+        with transaction.atomic():
+            return RendezVous.objects.create(
+                bien=paiement.bien,
+                client=paiement.user,
+                agent=paiement.bien.agent,
+                date=paiement.date_visite,
+                heure=paiement.heure_visite,
+                notes=paiement.notes or '',
+                statut='en_attente',
+            )
+    except IntegrityError:
+        # Course webhook ↔ statut : le RDV a pu naître entre-temps par l'autre entrée
+        rdv = RendezVous.objects.filter(
+            client=paiement.user, bien=paiement.bien,
+            date=paiement.date_visite, heure=paiement.heure_visite,
+            statut__in=['en_attente', 'confirme'],
+        ).first()
+        if rdv:
+            return rdv                      # c'était nous-mêmes → RDV existe, pas de remboursement
+        # Créneau vraiment pris par un AUTRE client → remboursement
+        paiement.status = 'rembourse'
+        paiement.save(update_fields=['status'])
+        # TODO: remboursement PayDunya + notification client
+        return None

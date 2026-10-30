@@ -1,22 +1,22 @@
 import os
 import requests
 from django.core.cache import cache
-from rest_framework import viewsets, permissions, filters, generics, status
-from rest_framework.decorators import action, api_view, permission_classes
+from rest_framework import viewsets, permissions, filters,  status
+from rest_framework.decorators import action
 from rest_framework.response import Response
-from rest_framework.parsers import MultiPartParser, FormParser
 from django_filters.rest_framework import DjangoFilterBackend
-from django.db.models import Q
 from .models import Bien, Localisation, Favori, Avis, QuartierGuide, RendezVous, Alerte, Reservation, Disponibilite
 from .serializers import (
     BienListSerializer, BienDetailSerializer, 
     BienCreateUpdateSerializer, LocalisationSerializer, FavoriSerializer,
     AvisSerializer, QuartierGuideSerializer, RendezVousSerializer, AlerteSerializer, ReservationSerializer, DisponibiliteSerializer
 )
+from django.db.models import Exists, OuterRef
+from rest_framework.exceptions import PermissionDenied
 from .filters import BienFilter
 from conversations.models import Message
-from django.db.models import Q, Count, Sum ,Avg,  Case, When, Value, IntegerField
-from django.db.models.functions import Abs
+from django.db.models import Q,  Sum 
+from django.shortcuts import get_object_or_404
 
 XOF_PAR_EUR = 655.957  # Parité fixe FCFA/EUR
 
@@ -44,11 +44,15 @@ class FavoriViewSet(viewsets.ModelViewSet):
     permission_classes = [permissions.IsAuthenticated]
     
     def get_queryset(self):
-        return Favori.objects.filter(user=self.request.user).select_related('bien__localisation')
+        return Favori.objects.filter(user=self.request.user).select_related(
+            'bien__localisation', 'bien__agent__verification'
+        ).prefetch_related('bien__images')
 
 
 class BienViewSet(viewsets.ModelViewSet):
-    queryset = Bien.objects.filter(is_active=True).select_related('localisation', 'agent', 'proprietaire').prefetch_related('images')
+    queryset = Bien.objects.filter(is_active=True).select_related(
+        'localisation', 'agent__verification', 'proprietaire'
+    ).prefetch_related('images')
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
     filterset_class = BienFilter
     search_fields = ['titre', 'description', 'localisation__ville', 'localisation__quartier']
@@ -59,8 +63,16 @@ class BienViewSet(viewsets.ModelViewSet):
         # Filtre pour le comparateur (ex: ?ids=1,2,3)
         ids_param = self.request.query_params.get('ids')
         if ids_param:
-            ids = [int(pk) for pk in ids_param.split(',') if pk.isdigit()]
+            ids = [int(pk) for pk in ids_param.split(',') if pk.isdigit()][:4]
             queryset = queryset.filter(id__in=ids)
+        # Anti N+1 favoris : 1 sous-requête SQL pour TOUTE la liste
+        # au lieu de 1 requête par bien dans BienListSerializer
+        if self.request.user.is_authenticated:
+            queryset = queryset.annotate(
+                est_favori_user=Exists(
+                    Favori.objects.filter(user=self.request.user, bien=OuterRef('pk'))
+                )
+            )
         return queryset
     
     def get_serializer_class(self):
@@ -71,7 +83,7 @@ class BienViewSet(viewsets.ModelViewSet):
         return BienListSerializer
     
     def get_permissions(self):
-        if self.action in ['list', 'retrieve', 'featured']:
+        if self.action in ['list', 'retrieve', 'featured', 'recommandations', 'taux_change']:
             return [permissions.AllowAny()]
         return [permissions.IsAuthenticated()]
     
@@ -79,6 +91,20 @@ class BienViewSet(viewsets.ModelViewSet):
         serializer.save(
             proprietaire=self.request.user,
             agent=self.request.user
+        )
+    def perform_update(self, serializer):
+        """Un agent ne peut modifier que ses propres biens (admin excepté)."""
+        bien = self.get_object()
+        user = self.request.user
+        if not (user.is_staff or bien.agent == user or bien.proprietaire == user):
+            raise PermissionDenied("Vous n'êtes pas autorisé à modifier ce bien.")
+        serializer.save()
+
+    def destroy(self, request, *args, **kwargs):
+        """DELETE désactivé : la suppression passe par POST /biens/{id}/supprimer/ (soft delete)."""
+        return Response(
+            {"detail": "Suppression désactivée. Utilisez POST /biens/{id}/supprimer/ (soft delete)."},
+            status=status.HTTP_405_METHOD_NOT_ALLOWED,
         )
     
     @action(detail=False, methods=['get'])
@@ -98,18 +124,30 @@ class BienViewSet(viewsets.ModelViewSet):
 
     # ─── DASHBOARD AGENT ───
     
-    @action(detail=False, methods=['get'], url_path='mes-biens', permission_classes=[permissions.IsAuthenticated])
-    def mes_biens(self, request):
-        biens = self.get_queryset().filter(
-            Q(proprietaire=request.user) | Q(agent=request.user)
+@action(detail=True, methods=['get'])
+def biens(self, request, slug=None):
+    quartier = self.get_object()
+    biens = quartier.biens_actifs().select_related(
+        'localisation', 'agent__verification'
+    ).prefetch_related('images')
+    if request.user.is_authenticated:
+        biens = biens.annotate(
+            est_favori_user=Exists(
+                Favori.objects.filter(user=request.user, bien=OuterRef('pk'))
+            )
         )
-        serializer = BienListSerializer(biens, many=True, context={'request': request})
-        return Response(serializer.data)
+
+    page = self.paginate_queryset(biens)
+    if page is not None:
+        serializer = BienListSerializer(page, many=True, context={'request': request})
+        return self.get_paginated_response(serializer.data)
+    serializer = BienListSerializer(biens, many=True, context={'request': request})
+    return Response(serializer.data)
 
     @action(detail=False, methods=['get'], permission_classes=[permissions.IsAuthenticated])
     def stats(self, request):
-        biens = Bien.objects.filter(
-            Q(proprietaire=request.user) | Q(agent=request.user)
+        biens = Bien.objects.filter(is_active=True).filter(
+           Q(proprietaire=request.user) | Q(agent=request.user)
         )
         
         total_biens = biens.count()
@@ -141,36 +179,40 @@ class BienViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['patch'], permission_classes=[permissions.IsAuthenticated])
     def changer_status(self, request, pk=None):
-        bien = self.get_object()
-        if bien.proprietaire != request.user and bien.agent != request.user:
-            return Response({'error': 'Non autorisé'}, status=403)
-        
-        nouveau_status = request.data.get('status')
-        if nouveau_status not in ['disponible', 'en_negociation', 'vendu', 'reserve']:
-            return Response({'error': 'Statut invalide'}, status=400)
-        
-        bien.status = nouveau_status
-        bien.save()
-        return Response({'status': 'ok', 'nouveau_status': bien.status}) 
+            bien = self.get_object()
+            if bien.proprietaire != request.user and bien.agent != request.user:
+                return Response({'error': 'Non autorisé'}, status=403)
+
+            nouveau_status = request.data.get('status')
+            if nouveau_status not in ['disponible', 'en_negociation', 'vendu', 'reserve', 'loue']:
+                return Response({'error': 'Statut invalide'}, status=400)
+
+            bien.status = nouveau_status
+            bien.save()
+            # Retourne le bien sérialisé → le type `api.patch<Bien>` du front devient honnête
+            return Response(BienListSerializer(bien, context={'request': request}).data)
     
     
+    def _vitrine_generique(self, request):
+        """Fallback commun : biens featured pour visiteur sans historique."""
+        biens = self.get_queryset().filter(est_featured=True, status='disponible')[:6]
+        serializer = BienListSerializer(biens, many=True, context={'request': request})
+        return Response(serializer.data)
     
-    @action(detail=False, methods=['get'], permission_classes=[permissions.IsAuthenticated])
+    @action(detail=False, methods=['get'])
     def recommandations(self, request):
         """
-        Algorithme de recommandation basé sur les favoris de l'utilisateur.
-        Score : type (30) + ville (30) + prix proche (20) + surface proche (10) + chambres (10)
+        Connecté + favoris → scoring personnalisé.
+        Connecté sans favoris OU visiteur anonyme → vitrine générique. Jamais de 401.
         """
+        if not request.user.is_authenticated:
+            return self._vitrine_generique(request)
+
         user = request.user
-        
-        # Récupérer les favoris de l'utilisateur
         favoris = Favori.objects.filter(user=user).select_related('bien__localisation')
-        
+
         if not favoris.exists():
-            # Fallback : biens featured/populaires
-            biens = self.get_queryset().filter(est_featured=True, status='disponible')[:6]
-            serializer = BienListSerializer(biens, many=True, context={'request': request})
-            return Response(serializer.data)
+            return self._vitrine_generique(request)
         
         # Analyser les préférences
         biens_favoris = [f.bien for f in favoris]
@@ -275,9 +317,10 @@ class BienViewSet(viewsets.ModelViewSet):
     def mes_biens_archives(self, request):
         """Pour le dashboard : voir ses biens supprimés"""
         biens = Bien.objects.filter(
-            is_active=False, 
-            agent=request.user
-        ).order_by('-deleted_at')
+            is_active=False, agent=request.user
+        ).order_by('-deleted_at').select_related(
+            'localisation', 'agent__verification'
+        ).prefetch_related('images')
         serializer = self.get_serializer(biens, many=True)
         return Response(serializer.data)
     
@@ -289,8 +332,7 @@ class BienViewSet(viewsets.ModelViewSet):
     
     
     
-    @action(detail=False, methods=['get'], url_path='taux-change',
-            permission_classes=[permissions.AllowAny])
+    @action(detail=False, methods=['get'], url_path='taux-change')
     def taux_change(self, request):
         """
         Retourne la valeur d'1 FCFA dans chaque devise.
@@ -352,7 +394,7 @@ class RendezVousViewSet(viewsets.ModelViewSet):
     
     def perform_create(self, serializer):
         bien_id = self.request.data.get('bien')
-        bien = Bien.objects.get(id=bien_id)
+        bien = get_object_or_404(Bien, id=bien_id)
         serializer.save(
             client=self.request.user,
             agent=bien.agent or bien.proprietaire
@@ -375,6 +417,33 @@ class RendezVousViewSet(viewsets.ModelViewSet):
         rdv.statut = 'annule'
         rdv.save()
         return Response({"detail": "Rendez-vous annulé"})
+    
+    
+    STATUTS_ACTIFS = ["en_attente", "confirme"]  # ⚠️ mêmes valeurs que le modèle
+
+    @action(detail=False, methods=["get"], url_path="ma-demande")
+    def ma_demande(self, request):
+        """Dernière demande de visite du client connecté pour un bien donné."""
+        bien_id = request.query_params.get("bien")
+        if not bien_id:
+            return Response({"error": "Paramètre 'bien' requis."}, status=400)
+
+        rdv = (RendezVous.objects
+               .filter(bien_id=bien_id, client=request.user)
+               .order_by("-id")
+               .first())
+
+        if rdv is None:
+            return Response({"a_demande": False})
+
+        return Response({
+            "a_demande": True,
+            "statut": rdv.statut,
+            "rendez_vous_id": rdv.id,
+            "date": str(rdv.date),
+            "heure": str(rdv.heure),
+        })
+
 
 
 
@@ -382,16 +451,29 @@ class RendezVousViewSet(viewsets.ModelViewSet):
 class QuartierGuideViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = QuartierGuide.objects.all()
     serializer_class = QuartierGuideSerializer
+    pagination_class = None
     lookup_field = 'slug'
-    
+
     @action(detail=True, methods=['get'])
     def biens(self, request, slug=None):
         quartier = self.get_object()
         biens = Bien.objects.filter(
             localisation__ville__iexact=quartier.ville,
             localisation__quartier__iexact=quartier.nom,
-            is_active=True
-        )
+            is_active=True,
+        ).select_related('localisation', 'agent__verification').prefetch_related('images')
+        if request.user.is_authenticated:
+            biens = biens.annotate(
+                est_favori_user=Exists(
+                    Favori.objects.filter(user=request.user, bien=OuterRef('pk'))
+                )
+            )
+
+
+        page = self.paginate_queryset(biens)
+        if page is not None:
+            serializer = BienListSerializer(page, many=True, context={'request': request})
+            return self.get_paginated_response(serializer.data)
         serializer = BienListSerializer(biens, many=True, context={'request': request})
         return Response(serializer.data)
     

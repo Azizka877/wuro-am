@@ -1,6 +1,9 @@
 from rest_framework import serializers
 from .models import Alerte, Bien, Disponibilite, ImageBien, Localisation, Favori, Avis, QuartierGuide, RendezVous, Reservation
 from core.utils import calculer_distance_km, AEROPORT_AIBD, get_sea_reference
+from django.core.cache import cache
+
+
 
 class LocalisationSerializer(serializers.ModelSerializer):
     class Meta:
@@ -13,26 +16,37 @@ class ImageBienSerializer(serializers.ModelSerializer):
         fields = ['id', 'image', 'is_principale', 'ordre']
 
 
-# --- Sérialiseur pour imbriquer les infos du quartier ---
-
-class QuartierGuideMiniSerializer(serializers.ModelSerializer):
+# --- Mixin partagée : source unique de vérité des distances du quartier ---
+class QuartierDistancesMixin(serializers.Serializer):
+    """Utilisée par QuartierGuideMiniSerializer ET QuartierGuideSerializer.
+    Renvoie None pour les quartiers sans coordonnées ou sans référence mer.
+    Hérite de serializers.Serializer : sans ça, DRF ignore les champs déclarés
+    (la métaclass SerializerMetaclass ne s'exécute pas sur une classe pure)."""
     distance_aeroport_km = serializers.SerializerMethodField()
     distance_mer_km = serializers.SerializerMethodField()
 
-    class Meta:
-        model = QuartierGuide
-        fields = ['securite', 'ecoles', 'transport', 'prix_moyen_m2', 'biens_count', 'distance_aeroport_km', 'distance_mer_km']
-
     def get_distance_aeroport_km(self, obj):
         if obj.latitude and obj.longitude:
-            return calculer_distance_km(obj.latitude, obj.longitude, AEROPORT_AIBD["lat"], AEROPORT_AIBD["lon"])
+            return calculer_distance_km(obj.latitude, obj.longitude,
+                                        AEROPORT_AIBD["lat"], AEROPORT_AIBD["lon"])
         return None
 
     def get_distance_mer_km(self, obj):
         if obj.latitude and obj.longitude and obj.ville:
             point_mer = get_sea_reference(obj.ville)
-            return calculer_distance_km(obj.latitude, obj.longitude, point_mer["lat"], point_mer["lon"])
+            if point_mer is None:  # ville intérieure : pas de référence mer
+                return None
+            return calculer_distance_km(obj.latitude, obj.longitude,
+                                        point_mer["lat"], point_mer["lon"])
         return None
+
+class QuartierGuideMiniSerializer(QuartierDistancesMixin, serializers.ModelSerializer):
+    class Meta:
+        model = QuartierGuide
+        fields = ['securite', 'ecoles', 'transport', 'prix_moyen_m2', 'biens_count',
+                  'distance_aeroport_km', 'distance_mer_km']
+        
+        
 # --- Sérialiseur de localisation dédié AU DÉTAIL (pour éviter le N+1 sur les listes) ---
 class LocalisationDetailSerializer(serializers.ModelSerializer):
     quartier_details = serializers.SerializerMethodField()
@@ -42,16 +56,19 @@ class LocalisationDetailSerializer(serializers.ModelSerializer):
         fields = ['id', 'ville', 'quartier', 'quartier_details']
 
     def get_quartier_details(self, obj):
-        # On fait une seule requête optimisée pour chercher le guide correspondant
-        try:
-            guide = QuartierGuide.objects.get(
-                ville__iexact=obj.ville,
-                nom__iexact=obj.quartier
-            )
-            return QuartierGuideMiniSerializer(guide).data
-        except QuartierGuide.DoesNotExist:
+        if not obj.ville or not obj.quartier:
             return None
-
+        # Cache 5 min : ~1 requête par (ville, quartier) au lieu de 1 par bien
+        key = f"qguide:{obj.ville.strip().lower()}:{obj.quartier.strip().lower()}"
+        data = cache.get(key)
+        if data is None:
+            guide = QuartierGuide.objects.filter(
+                ville__iexact=obj.ville, nom__iexact=obj.quartier,
+            ).first()
+            # False = "absent en base" → mis en cache aussi, pour ne pas re-query
+            data = QuartierGuideMiniSerializer(guide).data if guide else False
+            cache.set(key, data, 300)
+        return data or None
 
 
 class BienListSerializer(serializers.ModelSerializer):
@@ -60,17 +77,19 @@ class BienListSerializer(serializers.ModelSerializer):
     agent_nom = serializers.CharField(source='agent.get_full_name', read_only=True)
     est_favori = serializers.SerializerMethodField()
     agent_verification = serializers.CharField(source='agent.verification.statut', read_only=True, default=None)
+    latitude = serializers.FloatField(source="localisation.latitude", read_only=True, default=None)
+    longitude = serializers.FloatField(source="localisation.longitude", read_only=True, default=None)
+    
     
     class Meta:
         model = Bien
         fields = ['id', 'titre', 'prix', 'type_bien', 'localisation', 'surface', 
                   'chambres', 'salles_de_bain', 'status', 'image_principale', 
-                  'agent_nom', 'agent_verification', 'est_featured', 'est_favori', 'date_creation']
+                  'agent_nom', 'agent_verification', 'est_featured', 'est_favori', 'date_creation', 'latitude', 'longitude', 'type_transaction']
 
     def get_image_principale(self, obj):
-        img = obj.images.filter(is_principale=True).first()
-        if not img:
-            img = obj.images.first()
+        imgs = list(obj.images.all())
+        img = next((i for i in imgs if i.is_principale), imgs[0] if imgs else None)
         if img and img.image:
             request = self.context.get('request')
             if request:
@@ -78,8 +97,14 @@ class BienListSerializer(serializers.ModelSerializer):
             return img.image.url
         return None
     
-    def get_est_favori(self, obj):  # ⬅️ CETTE MÉTHODE MANQUAIT
-        """Vérifie si l'utilisateur connecté a ce bien dans ses favoris"""
+    def get_est_favori(self, obj):
+        """True si le bien est dans les favoris de l'utilisateur connecté.
+        Utilise l'annotation est_favori_user posée par BienViewSet (0 requête)
+        ; retombe sur la requête unitaire pour les vues sans annotation
+        (featured, recommandations...)."""
+        annotated = getattr(obj, 'est_favori_user', None)
+        if annotated is not None:
+            return bool(annotated)
         request = self.context.get('request')
         if request and request.user.is_authenticated:
             return obj.favoris.filter(user=request.user).exists()
@@ -90,10 +115,15 @@ class BienDetailSerializer(serializers.ModelSerializer):
     localisation = LocalisationDetailSerializer(read_only=True) 
     images = ImageBienSerializer(many=True, read_only=True)
     proprietaire = serializers.StringRelatedField()
+    proprietaire_id = serializers.IntegerField(source="proprietaire.id", read_only=True)
     agent_nom = serializers.CharField(source='agent.get_full_name', read_only=True)
     agent_verification = serializers.CharField(source='agent.verification.statut', read_only=True, default=None)
     agent_telephone = serializers.CharField(source='agent.telephone', read_only=True)
     agent_whatsapp = serializers.CharField(source='agent.whatsapp', read_only=True)
+    
+    latitude = serializers.FloatField(source="localisation.latitude", read_only=True, default=None)
+    longitude = serializers.FloatField(source="localisation.longitude", read_only=True, default=None)
+    
     class Meta:
         model = Bien
         fields = '__all__'
@@ -121,7 +151,7 @@ class BienCreateUpdateSerializer(serializers.ModelSerializer):
         model = Bien
         fields = ['id', 'titre', 'description', 'prix', 'type_bien', 'localisation',
                   'surface', 'chambres', 'salles_de_bain', 'status', 'image_principale',
-                  'images_supplementaires', 'equipements', 'construit_en', 'url_visite_virtuelle', 'video_url']
+                  'images_supplementaires', 'equipements', 'construit_en', 'url_visite_virtuelle', 'video_url', 'type_transaction']
 
     def create(self, validated_data):
         image_file = validated_data.pop('image_principale', None)
@@ -223,14 +253,18 @@ class RendezVousSerializer(serializers.ModelSerializer):
 
 
 
-class QuartierGuideSerializer(serializers.ModelSerializer):
+class QuartierGuideSerializer(QuartierDistancesMixin, serializers.ModelSerializer):
     image_url = serializers.SerializerMethodField()
-    
+    latitude = serializers.FloatField(allow_null=True)
+    longitude = serializers.FloatField(allow_null=True)
+
     class Meta:
         model = QuartierGuide
-        fields = ['id', 'nom', 'slug', 'ville', 'description', 'securite', 
-                  'ecoles', 'transport', 'prix_moyen_m2', 'image_url', 'biens_count']
-    
+        fields = ['id', 'nom', 'slug', 'ville', 'description', 'securite',
+                  'ecoles', 'transport', 'prix_moyen_m2', 'image_url',
+                  'biens_count', 'latitude', 'longitude',
+                  'distance_aeroport_km', 'distance_mer_km']
+
     def get_image_url(self, obj):
         if obj.image:
             request = self.context.get('request')
@@ -238,10 +272,11 @@ class QuartierGuideSerializer(serializers.ModelSerializer):
                 return request.build_absolute_uri(obj.image.url)
             return obj.image.url
         return None
-
-
-
-
+    
+    
+    
+    
+    
 class AlerteSerializer(serializers.ModelSerializer):
     class Meta:
         model = Alerte

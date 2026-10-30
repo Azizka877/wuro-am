@@ -12,4 +12,13 @@ class PaiementVisiteSerializer(serializers.ModelSerializer):
 
 class InitierPaiementSerializer(serializers.Serializer):
     bien_id = serializers.IntegerField()
+    date = serializers.DateField()            # ⬅️ requis : pas de paiement sans créneau
+    heure = serializers.TimeField()           # ⬅️ requis
+    notes = serializers.CharField(required=False, allow_blank=True, max_length=500)
     telephone = serializers.CharField(max_length=20, required=False, allow_blank=True)
+
+    def validate_date(self, value):
+        from django.utils import timezone
+        if value < timezone.localdate():
+            raise serializers.ValidationError("La date ne peut pas être dans le passé.")
+        return value

@@ -20,6 +20,9 @@ class PaiementVisite(models.Model):
     paydunya_token = models.CharField(max_length=255, blank=True, null=True)
     paydunya_invoice_url = models.URLField(blank=True, null=True)
     telephone = models.CharField(max_length=20, blank=True, null=True)
+    date_visite = models.DateField(null=True, blank=True)
+    heure_visite = models.TimeField(null=True, blank=True)
+    notes = models.TextField(blank=True, default='')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

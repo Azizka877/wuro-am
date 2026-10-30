@@ -1,6 +1,9 @@
 from django.db import models
 from django.contrib.auth import get_user_model
 from django.utils import timezone
+from django.core.cache import cache
+from django.db.models.signals import post_save, post_delete
+from django.dispatch import receiver
 
 User = get_user_model()
 
@@ -8,6 +11,8 @@ class Localisation(models.Model):
     ville = models.CharField(max_length=100)
     quartier = models.CharField(max_length=100, blank=True)
     region = models.CharField(max_length=100)
+    latitude = models.FloatField(null=True, blank=True, help_text="Rempli automatiquement (géocodage)")
+    longitude = models.FloatField(null=True, blank=True, help_text="Rempli automatiquement (géocodage)")
     
     class Meta:
         unique_together = ['ville', 'quartier']
@@ -31,6 +36,10 @@ class Bien(models.Model):
         ('loue', 'Loué'),
         ('reserve', 'Réservé'),
     ]
+    TRANSACTION_CHOICES = [
+        ('vente', 'Vente'),
+        ('location', 'Location'),
+    ]
     
     titre = models.CharField(max_length=200)
     description = models.TextField()
@@ -40,6 +49,12 @@ class Bien(models.Model):
     surface = models.PositiveIntegerField(help_text="Surface en m²")
     chambres = models.PositiveIntegerField(default=0)
     salles_de_bain = models.PositiveIntegerField(default=0)
+    type_transaction = models.CharField(
+            max_length=10,
+            choices=TRANSACTION_CHOICES,
+            default='vente',
+            db_index=True,
+        )
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='disponible')
     equipements = models.JSONField(default=list, blank=True)
     proprietaire = models.ForeignKey(User, on_delete=models.CASCADE, related_name='biens')
@@ -152,8 +167,14 @@ class RendezVous(models.Model):
         ordering = ['-date', '-heure']
         verbose_name = 'Rendez-vous'
         verbose_name_plural = 'Rendez-vous'
-        # Un agent ne peut pas avoir 2 RDV au même créneau
-        unique_together = ['agent', 'date', 'heure']
+        constraints = [
+            # Un agent ne peut pas avoir 2 RDV ACTIFS au même créneau.
+            models.UniqueConstraint(
+                fields=['agent', 'date', 'heure'],
+                condition=models.Q(statut__in=['en_attente', 'confirme']),
+                name='rdv_unique_creneau_actif',
+            ),
+        ]
     
     def __str__(self):
         return f"{self.client} → {self.bien.titre} ({self.date} {self.heure})"
@@ -174,22 +195,37 @@ class QuartierGuide(models.Model):
     image = models.ImageField(upload_to='quartiers/', blank=True, null=True)
     latitude = models.FloatField(null=True, blank=True, help_text="Ex: 14.6937 pour Dakar")
     longitude = models.FloatField(null=True, blank=True, help_text="Ex: -17.4441 pour Dakar")
-    
+
     class Meta:
         ordering = ['ville', 'nom']
         verbose_name = "Guide quartier"
-    
+        constraints = [
+            models.UniqueConstraint(fields=['ville', 'nom'], name='quartier_guide_unique_ville_nom'),
+        ]
+
     def __str__(self):
         return f"{self.nom}, {self.ville}"
-    
-    @property
-    def biens_count(self):
+
+    def biens_actifs(self):
+        """Source unique de vérité : quels biens appartiennent à ce quartier.
+        Sert à la fois au compteur des cartes (biens_count) et à l'action
+        /quartiers/<slug>/biens/. Toute nouvelle condition (statut, validation…)
+        s'ajoute ICI et reste automatiquement cohérente des deux côtés."""
         return Bien.objects.filter(
             localisation__ville__iexact=self.ville,
             localisation__quartier__iexact=self.nom,
-            is_active=True
-        ).count()
-        
+            is_active=True,
+        )
+
+    @property
+    def biens_count(self):
+        """Nombre de biens actifs du quartier, caché 5 min (anti N+1 sur les listes)."""
+        cle = f"qg:biens_count:{self.slug}"
+        n = cache.get(cle)
+        if n is None:
+            n = self.biens_actifs().count()
+            cache.set(cle, n, 300)
+        return n
         
 
 
@@ -243,3 +279,24 @@ class Reservation(models.Model):
     
     def __str__(self):
         return f"{self.client} - {self.bien.titre} ({self.date_debut} au {self.date_fin})"
+    
+    
+    
+    
+    
+    
+
+
+
+@receiver([post_save, post_delete], sender='biens.Bien')
+def invalider_compteur_quartier(sender, instance, **kwargs):
+    loc_id = getattr(instance, 'localisation_id', None)
+    if not loc_id:
+        return
+    from .models import QuartierGuide
+    quartiers = QuartierGuide.objects.filter(
+        ville__iexact=instance.localisation.ville,
+        nom__iexact=instance.localisation.quartier,
+    )
+    for quartier in quartiers:
+        cache.delete(f"qg:biens_count:{quartier.slug}")

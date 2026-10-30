@@ -8,6 +8,7 @@ urlpatterns = [
     path('api/', include('api.urls')),
     path('api/messages/', include('conversations.urls')),
     path('api/paiements/', include('paiements.urls')),
+    path('api/contact/', include('contact.urls')),
 ]
 
 if settings.DEBUG:
