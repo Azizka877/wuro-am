@@ -1,3 +1,4 @@
+//sw.js
 const CACHE_NAME = "wuro-am-v3";
 
 const isDev = location.hostname === "localhost" || location.hostname === "127.0.0.1";

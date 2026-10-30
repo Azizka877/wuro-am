@@ -123,26 +123,7 @@ class BienViewSet(viewsets.ModelViewSet):
         return Response({'status': 'added'})
 
     # ─── DASHBOARD AGENT ───
-    
-@action(detail=True, methods=['get'])
-def biens(self, request, slug=None):
-    quartier = self.get_object()
-    biens = quartier.biens_actifs().select_related(
-        'localisation', 'agent__verification'
-    ).prefetch_related('images')
-    if request.user.is_authenticated:
-        biens = biens.annotate(
-            est_favori_user=Exists(
-                Favori.objects.filter(user=request.user, bien=OuterRef('pk'))
-            )
-        )
 
-    page = self.paginate_queryset(biens)
-    if page is not None:
-        serializer = BienListSerializer(page, many=True, context={'request': request})
-        return self.get_paginated_response(serializer.data)
-    serializer = BienListSerializer(biens, many=True, context={'request': request})
-    return Response(serializer.data)
 
     @action(detail=False, methods=['get'], permission_classes=[permissions.IsAuthenticated])
     def stats(self, request):
@@ -456,19 +437,17 @@ class QuartierGuideViewSet(viewsets.ReadOnlyModelViewSet):
 
     @action(detail=True, methods=['get'])
     def biens(self, request, slug=None):
+        """Biens actifs du quartier — source unique de vérité : biens_actifs()."""
         quartier = self.get_object()
-        biens = Bien.objects.filter(
-            localisation__ville__iexact=quartier.ville,
-            localisation__quartier__iexact=quartier.nom,
-            is_active=True,
-        ).select_related('localisation', 'agent__verification').prefetch_related('images')
+        biens = quartier.biens_actifs().select_related(
+            'localisation', 'agent__verification'
+        ).prefetch_related('images')
         if request.user.is_authenticated:
             biens = biens.annotate(
                 est_favori_user=Exists(
                     Favori.objects.filter(user=request.user, bien=OuterRef('pk'))
                 )
             )
-
 
         page = self.paginate_queryset(biens)
         if page is not None:

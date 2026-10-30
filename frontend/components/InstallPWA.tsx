@@ -15,8 +15,8 @@ export default function InstallPWA() {
     // Vérifier si l'app est déjà installée
     const isInstalled = window.matchMedia('(display-mode: standalone)').matches;
     const dismissed = localStorage.getItem('pwa-banner-dismissed');
-    
-    if (!isInstalled && !dismissed) {
+    const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+    if (!isInstalled && !dismissed && !isIOS) {
       // Afficher la bannière après quelques secondes
       const timer = setTimeout(() => setShowBanner(true), 3000);
       return () => clearTimeout(timer);
@@ -60,8 +60,18 @@ export default function InstallPWA() {
             </button>
             <button
               onClick={() => {
-                // Logique d'installation PWA
-                window.dispatchEvent(new Event('app-install'));
+                const promptEvent = (window as any).deferredPrompt;
+                if (promptEvent) {
+                  promptEvent.prompt();                       
+                  promptEvent.userChoice.then(() => {
+                    (window as any).deferredPrompt = null;
+                    setShowBanner(false);
+                  });
+                } else {
+                  // Pas d'invite dispo (iOS, déjà refusée récemment…) → on referme proprement
+                  setShowBanner(false);
+                  localStorage.setItem('pwa-banner-dismissed', 'true');
+                }
               }}
               className="px-4 py-1.5 bg-white text-primary rounded-lg text-sm font-semibold hover:bg-gray-100 transition-colors"
             >

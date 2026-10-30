@@ -10,7 +10,7 @@ import { Prix } from "./Prix";
 
 export default function RecommandationsSection() {
   const { isAuthenticated } = useAuthStore();
-  const { data: biens, isLoading } = useRecommandations();
+  const { data: biens, isLoading } = useRecommandations(isAuthenticated);
 
   if (!isAuthenticated) return null;
   if (isLoading) return <RecommandationsSkeleton />;
