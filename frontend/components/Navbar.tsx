@@ -97,7 +97,7 @@ export default function Navbar() {
         </Link>
 
         {/* Desktop */}
-        <div className="hidden md:flex items-center gap-1">
+        <div className="hidden xl:flex items-center gap-1">
           {navLinks.map((link) => (
             <Link
               key={link.label}
@@ -114,7 +114,7 @@ export default function Navbar() {
         </div>
 
         {/* Actions desktop */}
-        <div className="hidden md:flex items-center gap-3">
+        <div className="hidden xl:flex items-center gap-3">
             <DeviseSelect />
             
             <ComparateurBadge />
@@ -195,31 +195,43 @@ export default function Navbar() {
 
         {/* Mobile toggle */}
         <button 
-          className="md:hidden w-9 h-9 flex items-center justify-center rounded-full text-foreground hover:bg-surface transition-colors" 
+          className="xl:hidden w-9 h-9 flex items-center justify-center rounded-full text-foreground hover:bg-surface transition-colors" 
           onClick={() => setMobileOpen(!mobileOpen)}
         >
           {mobileOpen ? <X size={20} /> : <Menu size={20} />}
         </button>
       </div>
 
-      {/* Mobile drawer */}
+        {/* Mobile drawer */}
       <AnimatePresence>
         {mobileOpen && (
           <motion.div
+            key="backdrop"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 bg-black/30 xl:hidden"
+            onClick={() => setMobileOpen(false)}
+          />
+        )}
+
+        {mobileOpen && (
+          <motion.div
+            key="drawer"
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: "auto" }}
             exit={{ opacity: 0, height: 0 }}
-            className="md:hidden bg-white border-b border-border shadow-lg overflow-hidden"
+            className="xl:hidden relative z-10 bg-white border-b border-border shadow-lg overflow-hidden"
           >
-            <div className="px-6 py-4 flex flex-col gap-1">
+            <div className="px-6 py-4 flex flex-col gap-1 max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain">
               {navLinks.map((link) => (
                 <Link
                   key={link.label}
                   href={link.href}
                   onClick={() => setMobileOpen(false)}
                   className={`flex items-center gap-3 px-4 py-3 rounded-xl transition-colors ${
-                    isActive(link.href) 
-                      ? "text-primary bg-primary/10 font-medium" 
+                    isActive(link.href)
+                      ? "text-primary bg-primary/10 font-medium"
                       : "text-secondary hover:text-foreground hover:bg-surface"
                   }`}
                 >
@@ -227,6 +239,7 @@ export default function Navbar() {
                   {link.label}
                 </Link>
               ))}
+
               <div className="px-4 py-2 flex items-center justify-between">
                 <span className="text-sm text-secondary">Devise</span>
                 <DeviseSelect />
@@ -234,19 +247,20 @@ export default function Navbar() {
 
               <div className="h-px bg-border my-2" />
 
-                 <Link
-                      href="/favoris"
-                      onClick={() => setMobileOpen(false)}
-                      className="flex items-center gap-3 px-4 py-3 rounded-xl text-secondary hover:text-foreground hover:bg-surface transition-colors"
-                    >
-                      <Heart size={18} />
-                      Mes favoris
-                      {favorisCount > 0 && (
-                        <span className="ml-auto inline-flex h-5 min-w-[1.25rem] items-center justify-center rounded-full bg-primary px-1.5 text-xs font-semibold text-white">
-                          {favorisCount}
-                        </span>
-                      )}
-                    </Link>
+              <Link
+                href="/favoris"
+                onClick={() => setMobileOpen(false)}
+                className="flex items-center gap-3 px-4 py-3 rounded-xl text-secondary hover:text-foreground hover:bg-surface transition-colors"
+              >
+                <Heart size={18} />
+                Mes favoris
+                {favorisCount > 0 && (
+                  <span className="ml-auto inline-flex h-5 min-w-[1.25rem] items-center justify-center rounded-full bg-primary px-1.5 text-xs font-semibold text-white">
+                    {favorisCount}
+                  </span>
+                )}
+              </Link>
+
               {compareCount > 0 && (
                 <Link
                   href="/comparer"
@@ -260,6 +274,7 @@ export default function Navbar() {
                   </span>
                 </Link>
               )}
+
               {isAuthenticated && (
                 <Link
                   href="/profil"
@@ -270,6 +285,7 @@ export default function Navbar() {
                   Mon profil
                 </Link>
               )}
+
               {/* ⬅️ DASHBOARD MOBILE UNIQUEMENT POUR LES AGENTS */}
               {isAuthenticated && isAgent && (
                 <Link
@@ -287,7 +303,7 @@ export default function Navbar() {
               )}
 
               {!isAuthenticated ? (
-                <button 
+                <button
                   onClick={() => {
                     setMobileOpen(false);
                     setLoginModalOpen(true);
@@ -298,7 +314,7 @@ export default function Navbar() {
                   Connexion
                 </button>
               ) : (
-                <button 
+                <button
                   onClick={() => {
                     setMobileOpen(false);
                     logout();
@@ -309,6 +325,8 @@ export default function Navbar() {
                   Déconnexion
                 </button>
               )}
+
+             
 
               <div className="h-px bg-border my-2" />
 
@@ -327,6 +345,7 @@ export default function Navbar() {
 
       {/* Modal "Réservé aux agents" */}
       <AnimatePresence>
+        
         {showAgentModal && (
           <motion.div
             initial={{ opacity: 0 }}
