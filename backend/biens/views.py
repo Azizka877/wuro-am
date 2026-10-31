@@ -17,6 +17,10 @@ from .filters import BienFilter
 from conversations.models import Message
 from django.db.models import Q,  Sum 
 from django.shortcuts import get_object_or_404
+from django.db import IntegrityError
+from rest_framework.exceptions import ValidationError
+
+
 
 XOF_PAR_EUR = 655.957  # Parité fixe FCFA/EUR
 
@@ -485,8 +489,10 @@ class AlerteViewSet(viewsets.ModelViewSet):
         return Alerte.objects.filter(user=self.request.user)
     
     def perform_create(self, serializer):
-        serializer.save(user=self.request.user)
-
+        try:
+            serializer.save(user=self.request.user)
+        except IntegrityError:
+            raise ValidationError("Vous avez déjà une alerte avec ces critères.")
 
 
 

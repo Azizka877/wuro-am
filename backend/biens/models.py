@@ -228,19 +228,39 @@ class QuartierGuide(models.Model):
         return n
         
 
-
 class Alerte(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='alertes')
+    type_transaction = models.CharField(max_length=10, blank=True)  # vente | location | '' = tout
     type_bien = models.CharField(max_length=20, blank=True)
     ville = models.CharField(max_length=100, blank=True)
+    prix_min = models.PositiveIntegerField(null=True, blank=True)   # nouveau
     prix_max = models.PositiveIntegerField(null=True, blank=True)
     surface_min = models.PositiveIntegerField(null=True, blank=True)
+    chambres = models.PositiveIntegerField(null=True, blank=True)   # nouveau
     telephone_whatsapp = models.CharField(max_length=20, blank=True)
+    active = models.BooleanField(default=True)                      # pause/reprize
+    derniere_notif = models.DateTimeField(null=True, blank=True)    # checkpoint anti-spam
     cree_le = models.DateTimeField(auto_now_add=True)
-    
+
     class Meta:
-        unique_together = ['user', 'type_bien', 'ville', 'prix_max']
-        
+        constraints = [
+            models.UniqueConstraint(
+                fields=['user', 'type_transaction', 'type_bien', 'ville'],
+                name='alerte_unique_par_user',
+            )
+        ]
+
+
+class AlerteNotification(models.Model):
+    """Journal anti-doublon : jamais 2 notifications pour le même (alerte, bien)."""
+    alerte = models.ForeignKey(Alerte, on_delete=models.CASCADE, related_name='envois')
+    bien = models.ForeignKey('biens.Bien', on_delete=models.CASCADE)
+    notifie_le = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['alerte', 'bien'], name='notif_unique_alerte_bien')
+        ] 
 
 
 

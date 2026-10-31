@@ -280,8 +280,12 @@ class QuartierGuideSerializer(QuartierDistancesMixin, serializers.ModelSerialize
 class AlerteSerializer(serializers.ModelSerializer):
     class Meta:
         model = Alerte
-        fields = ['id', 'type_bien', 'ville', 'prix_max', 'surface_min', 'telephone_whatsapp', 'cree_le']
-        read_only_fields = ['user', 'cree_le']
+        fields = [
+            "id", "type_transaction", "type_bien", "ville",
+            "prix_min", "prix_max", "surface_min", "chambres",
+            "telephone_whatsapp", "active", "derniere_notif", "cree_le",
+        ]
+        read_only_fields = ["derniere_notif", "cree_le"]
     
     def create(self, validated_data):
         validated_data['user'] = self.context['request'].user
