@@ -294,6 +294,23 @@ class BienViewSet(viewsets.ModelViewSet):
             status=status.HTTP_200_OK
         )
     
+    
+    @action(detail=False, methods=['get'],
+        permission_classes=[permissions.IsAuthenticated],
+        url_path='mes-biens')
+    def mes_biens(self, request):
+        """Dashboard agent : tous les biens actifs de l'agent connecté."""
+        biens = self.get_queryset().filter(
+            Q(proprietaire=request.user) | Q(agent=request.user)
+        ).order_by('-date_creation')
+
+        status_param = request.query_params.get('status')
+        if status_param:
+            biens = biens.filter(status=status_param)
+
+        serializer = self.get_serializer(biens, many=True)
+        return Response(serializer.data)
+    
     @action(detail=False, methods=['get'], permission_classes=[permissions.IsAuthenticated])
     def mes_biens_archives(self, request):
         """Pour le dashboard : voir ses biens supprimés"""
