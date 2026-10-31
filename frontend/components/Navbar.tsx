@@ -6,6 +6,7 @@ import {
   Menu, X, Home, Building2, Tag, Phone, Scale,
   User, LogOut, Heart, PlusCircle, LayoutDashboard , MapPin
 } from "lucide-react";
+import { useFavorisCount } from "@/hooks/use-favoris";
 import Link from "next/link";
 import { usePathname, useSearchParams, useRouter } from "next/navigation";
 import { useAuthStore } from "@/stores/auth-store";
@@ -35,7 +36,7 @@ export default function Navbar() {
   const { setLoginModalOpen, setRegisterModalOpen, setRegisterAsAgent } = useUIStore();
   const compareCount = useCompareStore((s) => s.ids.length);
   const logout = useLogout(); {/* Actions desktop */}
-
+  const favorisCount = useFavorisCount();
   useEffect(() => {
     const handleScroll = () => setScrolled(window.scrollY > 20);
     window.addEventListener("scroll", handleScroll);
@@ -121,10 +122,15 @@ export default function Navbar() {
             <>
               <Link 
                 href="/favoris" 
-                className="w-9 h-9 flex items-center justify-center rounded-full text-secondary hover:text-primary hover:bg-surface transition-all"
+                className="relative w-9 h-9 flex items-center justify-center rounded-full text-secondary hover:text-primary hover:bg-surface transition-all"
                 title="Mes favoris"
               >
                 <Heart size={18} />
+                {favorisCount > 0 && (
+                  <span className="absolute -top-0.5 -right-0.5 inline-flex h-4 min-w-[1rem] items-center justify-center rounded-full bg-accent-red px-1 text-[10px] font-semibold text-white">
+                    {favorisCount}
+                  </span>
+                )}
               </Link>
               
               {/* ⬅️ DASHBOARD UNIQUEMENT POUR LES AGENTS */}
@@ -228,14 +234,19 @@ export default function Navbar() {
 
               <div className="h-px bg-border my-2" />
 
-              <Link
-                href="/favoris"
-                onClick={() => setMobileOpen(false)}
-                className="flex items-center gap-3 px-4 py-3 rounded-xl text-secondary hover:text-foreground hover:bg-surface transition-colors"
-              >
-                <Heart size={18} />
-                Mes favoris
-              </Link>
+                 <Link
+                      href="/favoris"
+                      onClick={() => setMobileOpen(false)}
+                      className="flex items-center gap-3 px-4 py-3 rounded-xl text-secondary hover:text-foreground hover:bg-surface transition-colors"
+                    >
+                      <Heart size={18} />
+                      Mes favoris
+                      {favorisCount > 0 && (
+                        <span className="ml-auto inline-flex h-5 min-w-[1.25rem] items-center justify-center rounded-full bg-primary px-1.5 text-xs font-semibold text-white">
+                          {favorisCount}
+                        </span>
+                      )}
+                    </Link>
               {compareCount > 0 && (
                 <Link
                   href="/comparer"

@@ -54,3 +54,9 @@ export function useIsFavori(bienId: number) {
   const favori = favoris.find((f: any) => f.bien?.id === bienId);
   return { isFavori: !!favori, favoriId: favori?.id };
 }
+
+export function useFavorisCount() {
+  const { data } = useFavoris();
+  const favoris = data?.results ?? data ?? [];
+  return Array.isArray(favoris) ? favoris.length : 0;
+}

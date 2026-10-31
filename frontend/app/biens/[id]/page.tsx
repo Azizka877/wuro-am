@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import { notFound, useParams, useRouter } from "next/navigation";
-import { CheckCircle2, MessageCircle, Phone } from "lucide-react";
+import Link from "next/link";
+import { CheckCircle2, MessageCircle, Pencil, Phone } from "lucide-react";
 import {
   useBienDetail,
 } from "@/hooks/use-biens";
@@ -13,6 +14,8 @@ import QuartierTouristique from "@/components/QuartierTouristique";
 import { Prix } from "@/components/Prix";
 import DemandeVisiteCard from "../../../components/DemandeVisiteCard";
 import { useAuthStore } from "@/stores/auth-store";
+import { VideoEmbed } from "@/components/VideoEmbed";
+import VisiteVirtuelle from "@/components/VisiteVirtuelle";
 
 export default function BienDetailPage() {
   const params = useParams();
@@ -357,6 +360,32 @@ export default function BienDetailPage() {
               </section>
             )}
 
+            {/* Vidéo */}
+
+              {bien.video_url && (
+                <section className="rounded-2xl bg-white p-6 shadow-sm">
+                  <h2 className="text-xl font-bold text-slate-900">
+                    Visite vidéo
+                  </h2>
+                  <div className="mt-4">
+                  <VideoEmbed url={bien.video_url} titre={bien.titre} />
+                  </div>
+                </section>
+              )}
+
+              {/* Visite virtuelle */}
+
+              {bien.url_visite_virtuelle && (
+                <section className="rounded-2xl bg-white p-6 shadow-sm">
+                  <h2 className="text-xl font-bold text-slate-900">
+                    Visite virtuelle 3D
+                  </h2>
+                  <div className="mt-4">
+                    <VisiteVirtuelle url={bien.url_visite_virtuelle} titre={bien.titre} />
+                  </div>
+                </section>
+              )}
+
             {/* Équipements */}
 
             {bien.equipements &&
@@ -416,6 +445,14 @@ export default function BienDetailPage() {
               Réservation
           ========================= */}
         <aside className="lg:col-span-1 space-y-6">
+           {estMonBien && (
+              <Link
+                href={`/biens/${bien.id}/modifier`}
+                className="flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-5 py-3 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-50"
+              >
+                <Pencil size={16} /> Modifier ce bien
+              </Link>
+            )}
           {/* Bloc agent */}
           <section className="rounded-2xl bg-white p-6 shadow-sm">
             <h2 className="text-lg font-bold text-slate-900">Publié par</h2>

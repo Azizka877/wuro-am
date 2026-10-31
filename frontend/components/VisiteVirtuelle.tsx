@@ -1,8 +1,24 @@
+//  VisiteVirtuelle.tsx
 "use client";
 
 import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { X, Play, ExternalLink } from "lucide-react";
+
+// Seuls ces domaines peuvent être affichés dans l'iframe
+const DOMAINES_AUTORISES = ["matterport.com", "youtube.com", "youtu.be"];
+
+function urlVisiteValide(url: string): boolean {
+  try {
+    const { protocol, hostname } = new URL(url);
+    if (protocol !== "https:") return false;
+    return DOMAINES_AUTORISES.some(
+      (d) => hostname === d || hostname.endsWith(`.${d}`)
+    );
+  } catch {
+    return false;   // URL malformée → refusée
+  }
+}
 
 interface VisiteVirtuelleProps {
   url: string | null;
@@ -12,10 +28,13 @@ interface VisiteVirtuelleProps {
 export default function VisiteVirtuelle({ url, titre }: VisiteVirtuelleProps) {
   const [ouvert, setOuvert] = useState(false);
 
-  if (!url) return null;
+  if (!url || !urlVisiteValide(url)) return null;   
 
   const isMatterport = url.includes("matterport.com");
   const label = isMatterport ? "Visite Matterport 3D" : "Visite virtuelle";
+
+  if (!url) return null;
+
 
   return (
     <>

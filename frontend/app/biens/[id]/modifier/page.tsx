@@ -28,6 +28,10 @@ const TYPES_BIEN = [
   { value: "bureau", label: "Bureau" },
   { value: "commerce", label: "Commerce" },
 ];
+const TRANSACTIONS = [
+  { value: "vente", label: "Vente" },
+  { value: "location", label: "Location" },
+];
 
 const STATUTS = [
   {
@@ -72,6 +76,7 @@ export default function ModifierBienPage() {
   const [titre, setTitre] = useState("");
   const [description, setDescription] = useState("");
   const [typeBien, setTypeBien] = useState("");
+  const [typeTransaction, setTypeTransaction] = useState("");
   const [prix, setPrix] = useState("");
   const [surface, setSurface] = useState("");
   const [chambres, setChambres] = useState("");
@@ -136,6 +141,8 @@ export default function ModifierBienPage() {
     setSallesDeBain(
       String(bien.salles_de_bain ?? "")
     );
+
+    setTypeTransaction(bien.type_transaction ?? "");
 
     setLocalisation(
       String(bien.localisation?.id ?? "")
@@ -213,6 +220,10 @@ export default function ModifierBienPage() {
       setError("Veuillez sélectionner un type de bien.");
       return;
     }
+    if (!typeTransaction) {
+      setError("Veuillez sélectionner un type de transaction.");
+      return;
+    }
 
     if (!prix || Number(prix) <= 0) {
       setError("Veuillez saisir un prix valide.");
@@ -245,6 +256,7 @@ export default function ModifierBienPage() {
             sallesDeBain || 0
           ),
           localisation: Number(localisation),
+          type_transaction: typeTransaction,
           status,
           url_visite_virtuelle:
             urlVisiteVirtuelle || null,
@@ -391,6 +403,25 @@ export default function ModifierBienPage() {
                   placeholder="Ex : Belle villa moderne à Dakar"
                   className="w-full h-11 px-4 rounded-xl border border-slate-200 bg-white text-sm outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-400 transition"
                 />
+              </div>
+              {/* Type de transaction */}
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-2">
+                  Type de transaction
+                </label>
+
+                <select
+                  value={typeTransaction}
+                  onChange={(e) => setTypeTransaction(e.target.value)}
+                  className="w-full h-11 px-4 rounded-xl border border-slate-200 bg-white text-sm outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-400 transition"
+                >
+                  <option value="">Sélectionner</option>
+                  {TRANSACTIONS.map((t) => (
+                    <option key={t.value} value={t.value}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               {/* Type */}

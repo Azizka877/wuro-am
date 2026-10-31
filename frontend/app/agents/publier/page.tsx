@@ -12,7 +12,7 @@ import { useAuthStore } from "@/stores/auth-store";
 import { useUIStore } from "@/stores/ui-store";
 import { useCreerBien } from "@/hooks/use-biens";
 import { useLocalisations } from "@/hooks/use-localisations";
-
+import { urlVisiteValide, urlVideoValide } from "@/lib/urls-securisees";
 export default function PublierPage() {
   const router = useRouter();
   const { isAuthenticated, isAgent, hydrated } = useAuthStore();
@@ -85,11 +85,17 @@ export default function PublierPage() {
     if (!form.prix || Number(form.prix) <= 0) errs.prix = "Prix requis";
     if (!form.localisation) errs.localisation = "Localisation requise";
     if (!form.surface || Number(form.surface) <= 0) errs.surface = "Surface requise";
+    if (form.video_url && !urlVideoValide(form.video_url))
+      errs.video_url = "Seules les URL YouTube sont acceptées (https)";
+    if (form.url_visite_virtuelle && !urlVisiteValide(form.url_visite_virtuelle))
+  errs.url_visite_virtuelle = "Domaine non autorisé (Matterport ou YouTube, https)";
+    
     return errs;
   }, [form]);
 
   const step1Valid = !validation.titre && !validation.description && !validation.prix;
-  const step2Valid = !validation.localisation && !validation.surface;
+  const step2Valid = !validation.localisation && !validation.surface
+  && !validation.video_url && !validation.url_visite_virtuelle;
   const canGoNext = (step === 1 && step1Valid) || (step === 2 && step2Valid);
 
   const handleNext = (e: React.MouseEvent) => {
@@ -109,11 +115,26 @@ export default function PublierPage() {
     setStep(s => Math.max(1, s - 1));
   };
 
-  const handleFiles = (e: React.ChangeEvent<HTMLInputElement>) => {
-  const files = Array.from(e.target.files || []).slice(0, 10); // max 10
-  setForm(prev => ({ ...prev, images: [...prev.images, ...files].slice(0, 10) }));
-  const newPreviews = files.map(f => URL.createObjectURL(f));
-  setPreviews(prev => [...prev, ...newPreviews].slice(0, 10));
+ const TAILLE_MAX = 5 * 1024 * 1024;
+
+const handleFiles = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const files = Array.from(e.target.files || []);
+  const valides = files.filter(
+    (f) => /^image\/(jpeg|png)$/.test(f.type) && f.size <= TAILLE_MAX
+  );
+  const rejetes = files.length - valides.length;
+
+  setForm((prev) => ({ ...prev, images: [...prev.images, ...valides].slice(0, 10) }));
+  setPreviews((prev) => {
+    const total = [...prev, ...valides.map((f) => URL.createObjectURL(f))];
+    total.slice(10).forEach((u) => URL.revokeObjectURL(u)); // libère les excédents
+    return total.slice(0, 10);
+  });
+
+  if (rejetes > 0) {
+    alert(`${rejetes} fichier(s) ignoré(s) : JPG ou PNG uniquement, 5 Mo max.`);
+  }
+  e.target.value = "";  // ← permet de re-sélectionner le même fichier
 };
 
 const removeImage = (index: number) => {
@@ -169,7 +190,10 @@ const removeImage = (index: number) => {
     setForm(prev => ({ ...prev, [field]: value }));
     setErrors(prev => ({ ...prev, [field]: "" }));
   };
+  
 
+
+  
   return (
     <main className="min-h-screen bg-surface pb-20">
       {/* Header */}
@@ -297,6 +321,7 @@ const removeImage = (index: number) => {
                         </label>
                       <input
                         type="number"
+                        min="0"
                         value={form.prix}
                         onChange={e => updateField("prix", e.target.value)}
                         className={`w-full px-4 py-3 bg-surface rounded-xl border ${errors.prix || validation.prix ? "border-accent-red" : "border-border"} focus:outline-none focus:border-primary text-sm`}
@@ -321,6 +346,7 @@ const removeImage = (index: number) => {
                       <label className="block text-sm font-medium text-foreground mb-1">Surface (m²) <span className="text-accent-red">*</span></label>
                       <input
                         type="number"
+                        min="0"
                         value={form.surface}
                         onChange={e => updateField("surface", e.target.value)}
                         className={`w-full px-4 py-3 bg-surface rounded-xl border ${errors.surface || validation.surface ? "border-accent-red" : "border-border"} focus:outline-none focus:border-primary text-sm`}
@@ -334,6 +360,7 @@ const removeImage = (index: number) => {
                       <label className="block text-sm font-medium text-foreground mb-1">Chambres</label>
                       <input
                         type="number"
+                        min="0"
                         value={form.chambres}
                         onChange={e => setForm({...form, chambres: e.target.value})}
                         className="w-full px-4 py-3 bg-surface rounded-xl border border-border focus:outline-none focus:border-primary text-sm"
@@ -344,6 +371,7 @@ const removeImage = (index: number) => {
                       <label className="block text-sm font-medium text-foreground mb-1">Salles de bain</label>
                       <input
                         type="number"
+                        min="0"
                         value={form.salles_de_bain}
                         onChange={e => setForm({...form, salles_de_bain: e.target.value})}
                         className="w-full px-4 py-3 bg-surface rounded-xl border border-border focus:outline-none focus:border-primary text-sm"
@@ -393,7 +421,7 @@ const removeImage = (index: number) => {
                   
                    <div className="mt-4">
                     <label className="block text-sm font-medium text-foreground mb-1">
-                      Lien vidéo (YouTube / TikTok) <span className="text-muted-foreground font-normal">(optionnel)</span>
+                      Lien vidéo (Lien YouTube uniquement) <span className="text-muted-foreground font-normal">(optionnel)</span>
                     </label>
                     <div className="relative">
                       <Link2 size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
