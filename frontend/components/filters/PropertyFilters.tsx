@@ -22,6 +22,7 @@ import {
 } from "@/components/ui/command";
 import { RangeSlider } from "@/components/ui/range-slider";
 import { useLocalisationSearch } from "@/hooks/use-localisations";
+import BoutonAlerte from "../BoutonAlerte";
 
 const TYPE_OPTIONS = [
   { value: "appartement", label: "Appartement" },
@@ -185,7 +186,7 @@ export default function PropertyFilters() {
             </button>
           ))}
         </div>
-
+        <BoutonAlerte />
         <AnimatePresence>
           {hasActiveFilters && (
             <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.9 }}>

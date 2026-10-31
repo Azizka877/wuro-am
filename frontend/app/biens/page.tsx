@@ -1,3 +1,4 @@
+// biens/page.tsx
 import { Suspense } from "react";
 import BiensContent from "../../components/BiensContent";
 
