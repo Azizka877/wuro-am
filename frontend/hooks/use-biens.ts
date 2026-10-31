@@ -145,6 +145,15 @@ const biensApi = {
       "description",
       payload.description
     );
+    formData.append("titre", payload.titre);
+    formData.append(
+      "description",
+      payload.description
+    );
+    formData.append(
+      "type_transaction",
+      payload.type_transaction
+    );
     formData.append(
       "type_bien",
       payload.type_bien
@@ -237,7 +246,7 @@ export function useBiens(
     staleTime: 5 * 60 * 1000,
     gcTime: 10 * 60 * 1000,
     refetchOnWindowFocus: false,
-    refetchInterval: options?.refetchInterval ?? 2 * 60 * 1000,
+    refetchInterval: options?.refetchInterval ?? false,
   });
 }
 
@@ -354,7 +363,7 @@ export function useCreerBien() {
 
   return useMutation({
     mutationFn: biensApi.creer,
-
+    
     onSuccess: () => {
       queryClient.invalidateQueries({
         queryKey: ["biens"],
@@ -508,17 +517,17 @@ export function useModifierBien() {
         formData.append("type_transaction", payload.type_transaction);
       }
 
-      if (payload.url_visite_virtuelle) {
+       if (payload.url_visite_virtuelle !== undefined) {
         formData.append(
           "url_visite_virtuelle",
-          payload.url_visite_virtuelle
+          payload.url_visite_virtuelle ?? ""
         );
       }
 
-      if (payload.video_url) {
+      if (payload.video_url !== undefined) {
         formData.append(
           "video_url",
-          payload.video_url
+          payload.video_url ?? ""
         );
       }
 
