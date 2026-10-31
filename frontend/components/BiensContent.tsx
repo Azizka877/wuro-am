@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback } from "react";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import { motion } from "framer-motion";
 import {
-  Search, MapPin, Bed, Bath, Maximize, Heart, Loader2,
+   MapPin, Bed, Bath, Maximize, Heart, Loader2,
   Building2, LayoutGrid, Map as MapIcon,
   Scale
 } from "lucide-react";
@@ -15,6 +15,7 @@ import { useAuthStore } from "@/stores/auth-store";
 import { useUIStore } from "@/stores/ui-store";
 import { Prix } from "@/components/Prix";
 import { useCompareStore } from "@/stores/compare-store";
+import PropertyFilters from "@/components/filters/PropertyFilters";
 import BadgeStatut from "@/components/BadgeStatut";
 import { useBiens, useToggleFavori } from "@/hooks/use-biens";
 const MapView = dynamic(() => import("@/components/MapView"), {
@@ -48,31 +49,23 @@ export default function BiensContent() {
     ordering: "-date_creation",
   });
 
-  // Lecture initiale depuis l'URL (une seule fois au mount)
-  useEffect(() => {
-    setFilters({
-      type_transaction: searchParams.get("type_transaction") || "",
-      type_bien: searchParams.get("type_bien") || "",
-      ville: searchParams.get("ville") || "",
-      prix_min: searchParams.get("prix_min") || "",
-      prix_max: searchParams.get("prix_max") || "",
-      surface_min: searchParams.get("surface_min") || "",
-      surface_max: searchParams.get("surface_max") || "",
-      chambres: searchParams.get("chambres") || "",
-      search: searchParams.get("search") || "",
-      ordering: searchParams.get("ordering") || "-date_creation",
-    });
-  }, []);
-
-    // Sync si l'URL change pendant qu'on est déjà sur la page (clic navbar)
-  const urlTypeTransaction = searchParams.get("type_transaction") || "";
-  useEffect(() => {
-    setFilters(prev =>
-      prev.type_transaction === urlTypeTransaction
-        ? prev
-        : { ...prev, type_transaction: urlTypeTransaction }
-    );
-  }, [urlTypeTransaction]);
+  
+// L'URL est la source de vérité : PropertyFilters pousse dedans, on lit dedans.
+// Un seul effet, qui resynchronise TOUT (sinon les filtres poussés n'atteignent jamais la requête).
+useEffect(() => {
+  setFilters({
+    type_transaction: searchParams.get("type_transaction") || "",
+    type_bien: searchParams.get("type_bien") || "",
+    ville: searchParams.get("ville") || "",
+    prix_min: searchParams.get("prix_min") || "",
+    prix_max: searchParams.get("prix_max") || "",
+    surface_min: searchParams.get("surface_min") || "",
+    surface_max: searchParams.get("surface_max") || "",
+    chambres: searchParams.get("chambres") || "",
+    search: searchParams.get("search") || "",
+    ordering: searchParams.get("ordering") || "-date_creation",
+  });
+}, [searchParams]);
 
   const { data, isLoading, isError } = useBiens({
     type_transaction: filters.type_transaction || undefined,
@@ -115,17 +108,8 @@ export default function BiensContent() {
     });
   }, [router, pathname]);
 
-  const resetFilters = useCallback(() => {
-    setFilters({
-      type_transaction: "",
-      type_bien: "", ville: "", prix_min: "", prix_max: "",
-      surface_min: "", surface_max: "", chambres: "",
-      search: "", ordering: "-date_creation",
-    });
-    router.replace(pathname);
-  }, [router, pathname]);
+ 
 
-  const hasFilters = Object.entries(filters).some(([k, v]) => v !== "" && v !== "-date_creation");
 
   if (isLoading) {
     return (
@@ -178,84 +162,7 @@ export default function BiensContent() {
                 </button>
               ))}
             </div>
-            <div className="relative flex-1 min-w-[200px]">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
-              <input
-                type="text"
-                placeholder="Rechercher..."
-                value={filters.search}
-                onChange={(e) => updateFilter("search", e.target.value)}
-                className="w-full pl-10 pr-4 py-2.5 bg-gray-50 rounded-xl text-sm border border-gray-200 focus:outline-none focus:border-indigo-500"
-              />
-            </div>
-
-            <input
-              type="text"
-              placeholder="Ville ou quartier"
-              value={filters.ville}
-              onChange={(e) => updateFilter("ville", e.target.value)}
-              className="px-4 py-2.5 bg-gray-50 rounded-xl text-sm border border-gray-200 focus:outline-none focus:border-indigo-500 min-w-[150px]"
-              list="villes-list"
-            />
-            <datalist id="villes-list">
-              <option value="Dakar" />
-              <option value="Thiès" />
-              <option value="Saint-Louis" />
-              <option value="Mbour" />
-              <option value="Ziguinchor" />
-            </datalist>
-
-            <select
-              value={filters.type_bien}
-              onChange={(e) => updateFilter("type_bien", e.target.value)}
-              className="px-4 py-2.5 bg-gray-50 rounded-xl text-sm border border-gray-200 focus:outline-none focus:border-indigo-500"
-            >
-              <option value="">Tous types</option>
-              <option value="appartement">Appartement</option>
-              <option value="villa">Villa</option>
-              <option value="terrain">Terrain</option>
-              <option value="bureau">Bureau</option>
-              <option value="maison">Maison</option>
-            </select>
-
-            <input
-              type="number"
-              min="0"
-              placeholder="Prix min"
-              value={filters.prix_min}
-              onChange={(e) => updateFilter("prix_min", e.target.value)}
-              className="px-4 py-2.5 bg-gray-50 rounded-xl text-sm border border-gray-200 focus:outline-none focus:border-indigo-500 w-[120px]"
-            />
-
-            <input
-              type="number"
-              min="0"
-              placeholder="Prix max"
-              value={filters.prix_max}
-              onChange={(e) => updateFilter("prix_max", e.target.value)}
-              className="px-4 py-2.5 bg-gray-50 rounded-xl text-sm border border-gray-200 focus:outline-none focus:border-indigo-500 w-[120px]"
-            />
-
-            <select
-              value={filters.chambres}
-              onChange={(e) => updateFilter("chambres", e.target.value)}
-              className="px-4 py-2.5 bg-gray-50 rounded-xl text-sm border border-gray-200 focus:outline-none focus:border-indigo-500"
-            >
-              <option value="">Chambres</option>
-              <option value="1">1+</option>
-              <option value="2">2+</option>
-              <option value="3">3+</option>
-              <option value="4">4+</option>
-            </select>
-
-            {hasFilters && (
-              <button
-                onClick={resetFilters}
-                className="px-4 py-2.5 text-sm text-gray-500 hover:text-gray-900 flex items-center gap-1"
-              >
-                <span className="text-lg">×</span> Réinit.
-              </button>
-            )}
+         
 
             <div className="flex items-center bg-gray-100 rounded-xl p-1 border border-gray-200 ml-auto">
               <button
@@ -278,6 +185,7 @@ export default function BiensContent() {
               </button>
             </div>
           </div>
+          <PropertyFilters />
         </div>
       </section>
 
@@ -396,7 +304,6 @@ export default function BiensContent() {
                   onClick={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
-                    console.log("Click sur comparer pour le bien:", property.id);
                     toggleBien(property.id);
                   }}
                   className={`absolute top-3 left-12 w-8 h-8 bg-white/80 backdrop-blur rounded-full flex items-center justify-center z-20 transition-all hover:bg-white ${

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams, usePathname  } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { X, Search, MapPin, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -37,6 +37,7 @@ const MAX_SURFACE = 2000;
 
 export default function PropertyFilters() {
   const router = useRouter();
+  const pathname = usePathname();
   const searchParams = useSearchParams();
 
   const [search, setSearch] = useState(searchParams.get("search") || "");
@@ -73,33 +74,30 @@ export default function PropertyFilters() {
     ]);
   }, [searchParams]);
 
-  const applyFilters = useCallback(() => {
-    const params = new URLSearchParams();
-    if (search) params.set("search", search);
-    if (selectedLocation) params.set("ville", selectedLocation);
-    if (typeBien) params.set("type_bien", typeBien);
-    if (chambres) params.set("chambres", chambres.toString());
-    if (prixRange[0] > 0) params.set("prix_min", prixRange[0].toString());
-    if (prixRange[1] < MAX_PRICE) params.set("prix_max", prixRange[1].toString());
-    if (surfaceRange[0] > 0) params.set("surface_min", surfaceRange[0].toString());
-    if (surfaceRange[1] < MAX_SURFACE) params.set("surface_max", surfaceRange[1].toString());
+ const applyFilters = useCallback(() => {
+  const params = new URLSearchParams();
 
-    const pMin = prixRange[0];
-    const pMax = prixRange[1];
-    
-    if (pMin > 0 && pMin < pMax) {
-        params.set("prix_min", pMin.toString());
-        params.set("prix_max", pMax.toString());
-    } else if (pMin > 0 && pMin >= pMax) {
-        // Si min >= max, n'envoie que min (ou rien)
-        params.set("prix_min", pMin.toString());
-    } else if (pMax < MAX_PRICE && pMax > 0) {
-        params.set("prix_max", pMax.toString());
-    }
+  // ⚠️ Préserve le contexte Acheter/Louer de la navbar, sinon le push l'effacerait
+  const typeTransaction = searchParams.get("type_transaction") || "";
+  if (typeTransaction) params.set("type_transaction", typeTransaction);
 
-    router.push(`/biens?${params.toString()}`);
-  }, [search, selectedLocation, typeBien, chambres, prixRange, surfaceRange, router]);
+  if (search) params.set("search", search);
+  if (selectedLocation) params.set("ville", selectedLocation);
+  if (typeBien) params.set("type_bien", typeBien);
+  if (chambres) params.set("chambres", chambres.toString());
+  if (prixRange[0] > 0) params.set("prix_min", prixRange[0].toString());
+  if (prixRange[1] < MAX_PRICE) params.set("prix_max", prixRange[1].toString());
+  if (surfaceRange[0] > 0) params.set("surface_min", surfaceRange[0].toString());
+  if (surfaceRange[1] < MAX_SURFACE) params.set("surface_max", surfaceRange[1].toString());
 
+  // Garde-fou : ne push que si l'URL change vraiment (pas de push au montage,
+  // pas de push quand c'est un autre composant qui a changé l'URL)
+  const nouvelleUrl = `/biens?${params.toString()}`;
+  const urlActuelle = `${pathname}?${searchParams.toString()}`;
+  if (nouvelleUrl === urlActuelle) return;
+
+  router.push(nouvelleUrl);
+}, [search, selectedLocation, typeBien, chambres, prixRange, surfaceRange, router, searchParams, pathname]);
   useEffect(() => {
     const timer = setTimeout(applyFilters, 400);
     return () => clearTimeout(timer);
@@ -134,7 +132,7 @@ export default function PropertyFilters() {
         </div>
 
         <Popover open={openLocation} onOpenChange={setOpenLocation}>
-          <PopoverTrigger >
+          <PopoverTrigger  asChild> 
             <Button variant="outline" role="combobox" className="min-w-[200px] justify-between">
               <div className="flex items-center gap-2">
                 <MapPin size={14} />
