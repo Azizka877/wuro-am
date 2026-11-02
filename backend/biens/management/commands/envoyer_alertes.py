@@ -2,7 +2,10 @@ from django.core.mail import send_mail
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
+from django.conf import settings  
 from biens.models import Alerte, AlerteNotification, Bien
+from notifications.models import Notification
+from urllib.parse import urlencode
 
 LIMITE_PAR_ALERTE = 20
 
@@ -26,6 +29,14 @@ class Command(BaseCommand):
                 continue
             for bien in nouveaux:
                 AlerteNotification.objects.get_or_create(alerte=alerte, bien=bien)
+                # Créer une notification pour chaque bien trouvé
+                Notification.objects.create(
+                    user=alerte.user,
+                    type_notification=Notification.Type.NOUVELLES_ANNONCES,
+                    titre=f"{len(nouveaux)} nouveau(x) bien(s) pour votre alerte",
+                    corps=self.resume_biens(nouveaux),
+                    url=self.url_recherche(alerte),
+                )
             alerte.derniere_notif = maintenant
             alerte.save(update_fields=["derniere_notif"])
             total += len(nouveaux)
@@ -55,7 +66,17 @@ class Command(BaseCommand):
         #                    ↑ SEUL point restant : le grep n°1 tranche entre date_creation et cree_le
 
     def envoyer_email(self, alerte, biens):
-        lignes = [f"• {bien.titre} — {bien.prix} FCFA\n  /biens/{bien.pk}" for bien in biens]
+        base_url = getattr(settings, "FRONTEND_URL", "http://localhost:3000")
+        lignes = []
+        for bien in biens:
+            prix = f"{int(bien.prix):,}".replace(",", " ")
+            details = []
+            if bien.surface:
+                details.append(f"{int(bien.surface)} m2")
+            if bien.chambres:
+                details.append(f"{bien.chambres} ch.")
+            d = f" ({', '.join(details)})" if details else ""
+            lignes.append(f"• {bien.titre}{d} — {prix} FCFA\n  {base_url}/biens/{bien.pk}")
         send_mail(
             subject=f"Wuro Am : {len(biens)} nouveau(x) bien(s) pour votre alerte",
             message=(
@@ -68,3 +89,31 @@ class Command(BaseCommand):
             recipient_list=[alerte.user.email],
             fail_silently=False,
         )
+    
+    
+    def resume_biens(self, biens):
+        lignes = []
+        for bien in biens[:5]:
+            prix = f"{int(bien.prix):,}".replace(",", " ")
+            lignes.append(f"{bien.titre} — {prix} FCFA")
+        if len(biens) > 5:
+            lignes.append(f"... et {len(biens) - 5} autre(s)")
+        return "\n".join(lignes)
+
+    def url_recherche(self, alerte):
+        params = {}
+        if alerte.type_transaction:
+            params["type_transaction"] = alerte.type_transaction
+        if alerte.type_bien:
+            params["type_bien"] = alerte.type_bien
+        if alerte.ville:
+            params["ville"] = alerte.ville
+        if alerte.prix_min:
+            params["prix_min"] = alerte.prix_min
+        if alerte.prix_max:
+            params["prix_max"] = alerte.prix_max
+        if alerte.surface_min:
+            params["surface_min"] = alerte.surface_min
+        if alerte.chambres:
+            params["chambres"] = alerte.chambres
+        return f"/biens?{urlencode(params)}" if params else "/biens"
