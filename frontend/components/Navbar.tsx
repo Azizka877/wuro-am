@@ -4,7 +4,7 @@ import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { 
   Menu, X, Home, Building2, Tag, Phone, Scale,
-  User, LogOut, Heart, PlusCircle, LayoutDashboard , MapPin, Bell
+  User, LogOut, Heart, PlusCircle, LayoutDashboard , MapPin
 } from "lucide-react";
 import { useFavorisCount } from "@/hooks/use-favoris";
 import Link from "next/link";
@@ -16,7 +16,7 @@ import Logo from "@/components/Logo";
 import { DeviseSelect } from "./DeviseSelect";
 import { useCompareStore } from "@/stores/compare-store";
 import { ComparateurBadge } from "./ComparateurBadge";
-import { useAlertes } from "@/hooks/use-alertes";
+import PopoverNotifications from "./PopoverNotifications";
 
 const navLinks = [
   { href: "/", label: "Accueil", icon: Home },
@@ -38,8 +38,6 @@ export default function Navbar() {
   const compareCount = useCompareStore((s) => s.ids.length);
   const logout = useLogout(); {/* Actions desktop */}
   const favorisCount = useFavorisCount();
-  const { data: alertes } = useAlertes({ enabled: isAuthenticated });
-   const alertesActives = alertes?.filter((a) => a.active).length ?? 0;
 
   useEffect(() => {
     const handleScroll = () => setScrolled(window.scrollY > 20);
@@ -135,18 +133,7 @@ export default function Navbar() {
                   </span>
                 )}
               </Link>
-             <Link
-                href="/mes-alertes"
-                className="relative w-9 h-9 flex items-center justify-center rounded-full text-secondary hover:text-primary hover:bg-surface transition-all"
-                title="Mes alertes"
-              >
-                <Bell size={18} />
-                {isAuthenticated && alertesActives > 0 && (
-                  <span className="absolute -top-0.5 -right-0.5 inline-flex h-4 min-w-[1rem] items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-white">
-                    {alertesActives}
-                  </span>
-                )}
-              </Link>
+            {isAuthenticated && <PopoverNotifications isAuthenticated={isAuthenticated} />}
               {/* ⬅️ DASHBOARD UNIQUEMENT POUR LES AGENTS */}
               {isAgent && (
                 <Link 
@@ -274,11 +261,7 @@ export default function Navbar() {
                   </span>
                 )}
               </Link>
-             {isAuthenticated && alertesActives > 0 && (
-                  <span className="ml-auto inline-flex h-5 min-w-[1.25rem] items-center justify-center rounded-full bg-primary px-1.5 text-xs font-semibold text-white">
-                    {alertesActives}
-                  </span>
-                )}
+            {isAuthenticated && <PopoverNotifications isAuthenticated={isAuthenticated} />}
 
               {compareCount > 0 && (
                 <Link

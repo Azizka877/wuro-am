@@ -1,18 +1,40 @@
-// hooks/use-notifications.ts
-import { useEffect } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api } from "@/lib/api";
 
-export function useNotifications() {
-  useEffect(() => {
-    if ("Notification" in window && Notification.permission === "default") {
-      Notification.requestPermission();
-    }
-  }, []);
+export interface Notification {
+  id: number;
+  type_notification: string;
+  titre: string;
+  corps: string;
+  url: string;
+  lu: boolean;
+  cree_le: string;
+}
 
-  const sendLocalNotification = (title: string, body: string) => {
-    if ("Notification" in window && Notification.permission === "granted") {
-      new Notification(title, { body, icon: "/icon-192x192.png" });
-    }
-  };
+export function useNotifications(options?: { enabled?: boolean }) {
+  return useQuery<Notification[]>({
+    queryKey: ["notifications"],
+    queryFn: async () => {
+      const res = await api.get("/notifications/");
+      return res.data.results ?? res.data;
+    },
+    refetchInterval: 60_000, // badge à jour toutes les minutes
+    ...options,
+  });
+}
 
-  return { sendLocalNotification };
+export function useMarquerLue() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: number) => (await api.patch(`/notifications/${id}/`, { lu: true })).data,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["notifications"] }),
+  });
+}
+
+export function useToutMarquerLu() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async () => (await api.post("/notifications/tout_marquer_lu/")).data,
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["notifications"] }),
+  });
 }
