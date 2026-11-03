@@ -24,6 +24,15 @@ class Dossier(models.Model):
     def __str__(self):
         return f"Dossier de {self.user}"
 
+    @property
+    def complet(self):
+        """Dossier complet = CNI présente + au moins un justificatif de revenu (bulletin ou contrat)."""
+        types_presents = set(self.documents.values_list("type", flat=True))
+        return "cni" in types_presents and bool(
+            types_presents & {"bulletin_salaire", "contrat_travail"}
+        )
+
+    
 
 class DocumentDossier(models.Model):
     class Type(models.TextChoices):
@@ -44,3 +53,6 @@ class DocumentDossier(models.Model):
 
     def __str__(self):
         return f"{self.get_type_display()} — {self.nom or self.pk}"
+    
+    
+    
