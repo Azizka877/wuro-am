@@ -19,7 +19,9 @@ from django.db.models import Q,  Sum
 from django.shortcuts import get_object_or_404
 from django.db import IntegrityError
 from rest_framework.exceptions import ValidationError
+import logging  
 
+logger = logging.getLogger(__name__)
 
 
 XOF_PAR_EUR = 655.957  # Parité fixe FCFA/EUR
@@ -274,30 +276,21 @@ class BienViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['post'], permission_classes=[permissions.IsAuthenticated])
     def supprimer(self, request, pk=None):
         bien = self.get_object()
-        
+
         # Vérification stricte : admin ou propriétaire/agent du bien
         if not (request.user.is_staff or bien.agent == request.user or bien.proprietaire == request.user):
             return Response(
                 {"detail": "Vous n'êtes pas autorisé à supprimer ce bien."},
-                status=status.HTTP_403_FORBIDDEN
+                status=status.HTTP_403_FORBIDDEN,
             )
-        
-        # Soft delete
+
+        # Soft delete : le bien est dépublié, ses données et fichiers sont conservés
         bien.soft_delete()
-        
-        # Suppression des fichiers images du disque (optionnel mais propre)
-        for img in bien.images.all():
-            if img.image and os.path.isfile(img.image.path):
-                os.remove(img.image.path)
-            img.delete()
-        
-        # Si image principale stockée ailleurs, la nettoyer aussi
-        
+
         return Response(
             {"detail": "Le bien a été retiré avec succès."},
-            status=status.HTTP_200_OK
+            status=status.HTTP_200_OK,
         )
-    
     
     @action(detail=False, methods=['get'],
         permission_classes=[permissions.IsAuthenticated],

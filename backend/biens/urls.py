@@ -1,5 +1,7 @@
 from rest_framework.routers import DefaultRouter
-from .views import AlerteViewSet, BienViewSet, NotificationViewSet, LocalisationViewSet, FavoriViewSet, AvisViewSet, QuartierGuideViewSet, RendezVousViewSet, ReservationViewSet, DisponibiliteViewSet
+from .views import AlerteViewSet, BienViewSet,  LocalisationViewSet, FavoriViewSet, AvisViewSet, QuartierGuideViewSet, RendezVousViewSet, ReservationViewSet, DisponibiliteViewSet
+from notifications.views import NotificationViewSet
+from dossiers.views import DossierViewSet
 
 router = DefaultRouter()
 router.register(r'biens', BienViewSet)
@@ -12,5 +14,6 @@ router.register(r'alertes', AlerteViewSet, basename='alertes')
 router.register(r"notifications", NotificationViewSet, basename="notifications")
 router.register(r'disponibilites', DisponibiliteViewSet, basename='disponibilites')
 router.register(r'reservations', ReservationViewSet, basename='reservations')
+router.register(r"dossiers", DossierViewSet, basename="dossiers")
 
 urlpatterns = router.urls

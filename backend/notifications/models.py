@@ -2,9 +2,13 @@ from django.conf import settings
 from django.db import models
 
 
+
+
+
 class Notification(models.Model):
     class Type(models.TextChoices):
         NOUVELLES_ANNONCES = "nouvelles_annonces", "Nouvelles annonces"
+        NOUVEAU_MESSAGE = "nouveau_message", "Nouveau message"
 
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,

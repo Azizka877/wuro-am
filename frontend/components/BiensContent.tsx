@@ -143,7 +143,7 @@ useEffect(() => {
       <section className="bg-white border-b border-gray-200 sticky top-16 z-30">
         <div className="max-w-7xl mx-auto px-6 py-4">
           <div className="flex flex-wrap items-center gap-3">
-                        <div className="flex items-center bg-gray-100 rounded-xl p-1 border border-gray-200 shrink-0">
+            <div className="flex items-center bg-gray-100 mb-1 rounded-xl p-1 border border-gray-200 shrink-0">
               {[
                 { value: "", label: "Tout" },
                 { value: "vente", label: "Vente" },

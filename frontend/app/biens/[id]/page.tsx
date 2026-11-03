@@ -16,6 +16,7 @@ import DemandeVisiteCard from "../../../components/DemandeVisiteCard";
 import { useAuthStore } from "@/stores/auth-store";
 import { VideoEmbed } from "@/components/VideoEmbed";
 import VisiteVirtuelle from "@/components/VisiteVirtuelle";
+import ChatWidget from "@/components/ChatWidget";
 
 export default function BienDetailPage() {
   const params = useParams();
@@ -509,6 +510,14 @@ export default function BienDetailPage() {
         </aside>
         </div>
       </div>
+      {/* Chat contextuel avec l'agent */}
+{user && !estMonBien && bien.agent != null && (
+  <ChatWidget
+    bienId={bien.id}
+    agentId={bien.agent}
+    agentName={bien.agent_nom || "Agence Wuro Am"}
+  />
+)}
     </main>
   );
 }

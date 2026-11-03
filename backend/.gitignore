@@ -1,33 +1,28 @@
-# Environnement Python
-venv/
-env/
-ENV/
-.venv/
+# Dépendances
+node_modules/
 
 # Python
+venv/
 __pycache__/
 *.py[cod]
-*$py.class
-*.so
-.Python
-
-# Django
-db.sqlite3
-db.sqlite3-journal
 *.sqlite3
-media/
-staticfiles/
-local_settings.py
 
-# Environnement
+# Secrets / environnement
 .env
 .env.local
-.env.*.local
+backend/.env
 
-# Migrations (optionnel : garde-les si tu veux les versionner)
-# */migrations/*.py
-# !*/migrations/__init__.py
+# Médias uploadés (production = Cloudinary)
+backend/media/
 
-# Uploads locaux
-media/
-!media/.gitkeep
+# Build Next.js
+frontend/.next/
+frontend/out/
+
+# Static Django (collectstatic)
+backend/staticfiles/
+
+# Divers
+.DS_Store
+Thumbs.db
+*.log

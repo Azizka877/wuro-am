@@ -1,9 +1,9 @@
 # conversations/views.py
-
-from rest_framework import generics, permissions
-from django.db.models import Q
+from rest_framework.generics import ListCreateAPIView, RetrieveUpdateDestroyAPIView
 from .models import Message
 from .serializers import MessageSerializer
+from rest_framework import generics, permissions
+from django.db.models import Q
 
 class MessageListCreateView(generics.ListCreateAPIView):
     serializer_class = MessageSerializer
@@ -25,3 +25,12 @@ class MessageListCreateView(generics.ListCreateAPIView):
         Le signal 'notify_new_message' s'occupera de l'email automatiquement.
         """
         serializer.save(sender=self.request.user)
+
+
+
+class MessageDetailView(RetrieveUpdateDestroyAPIView):
+    """PATCH = modifier le contenu, DELETE = supprimer. Auteur uniquement."""
+    serializer_class = MessageSerializer
+
+    def get_queryset(self):
+        return Message.objects.filter(sender=self.request.user)

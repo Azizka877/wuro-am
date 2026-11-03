@@ -50,6 +50,8 @@ INSTALLED_APPS = [
      'paiements',
      'contact',
      'notifications',
+     'dossiers',
+     'cloudinary_storage',
 ]
 
 MIDDLEWARE = [
@@ -162,6 +164,20 @@ SIMPLE_JWT = {
     "BLACKLIST_AFTER_ROTATION": True,                 # l'ancien devient inutilisable
     "UPDATE_LAST_LOGIN": True,
 }
+
+
+# Stockage des medias : Cloudinary si activé, disque local sinon (dev)
+if os.environ.get("USE_CLOUDINARY") == "1":
+    CLOUDINARY_STORAGE = {
+        "CLOUD_NAME": os.environ["CLOUDINARY_CLOUD_NAME"],
+        "API_KEY": os.environ["CLOUDINARY_API_KEY"],
+        "API_SECRET": os.environ["CLOUDINARY_API_SECRET"],
+    }
+    STORAGES = {
+        "default": {"BACKEND": "cloudinary_storage.storage.MediaCloudinaryStorage"},
+        "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+    }
+
 
 
 # PayDunya Configuration
