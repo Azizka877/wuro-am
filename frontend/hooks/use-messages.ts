@@ -8,6 +8,8 @@ export interface Message {
   sender_name: string;
   receiver: number;
   content: string;
+  audio?: string | null;
+  duree?: number | null;
   created_at: string;
   is_read: boolean;
 }
@@ -23,12 +25,16 @@ const messagesApi = {
   },
 };
 
-export function useMessages(bienId: number) {
-  return useQuery({
-    queryKey: ["messages", bienId],
-    queryFn: () => messagesApi.list(bienId),
-    enabled: !!bienId,
-    refetchInterval: 5000, // Polling toutes les 5 secondes
+export function useMessages(bienId: number, avecId?: number) {
+  return useQuery<Message[]>({
+    queryKey: ["messages", bienId, avecId ?? null],
+    queryFn: async () => {
+      const params = new URLSearchParams({ bien: String(bienId) });
+      if (avecId) params.set("avec", String(avecId));
+      const res = await api.get(`/messages/?${params.toString()}`);
+      return res.data.results ?? res.data;
+    },
+    refetchInterval: 10_000, // ⚠️ garde ta valeur actuelle si différente
   });
 }
 

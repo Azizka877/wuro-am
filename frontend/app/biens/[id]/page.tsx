@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { notFound, useParams, useRouter } from "next/navigation";
+import { notFound, useParams, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { CheckCircle2, MessageCircle, Pencil, Phone } from "lucide-react";
 import {
@@ -21,6 +21,7 @@ import ChatWidget from "@/components/ChatWidget";
 export default function BienDetailPage() {
   const params = useParams();
   const router = useRouter();
+   const searchParams = useSearchParams();
   const id = Number(params.id);
   const user = useAuthStore((s) => s.user);
 
@@ -122,6 +123,10 @@ export default function BienDetailPage() {
 
 
   const estMonBien = user != null && bien.agent === user.id;
+
+  const ouvrirChat = searchParams.get("chat") === "1";
+  const expediteurParam = Number(searchParams.get("expediteur")) || null;
+  const interlocuteurId = expediteurParam ?? bien.agent;
 
     const waBrut = String(bien.agent_whatsapp || bien.agent_telephone || "")
     .replace(/\D/g, "").replace(/^0+/, "");
@@ -511,11 +516,13 @@ export default function BienDetailPage() {
         </div>
       </div>
       {/* Chat contextuel avec l'agent */}
-{user && !estMonBien && bien.agent != null && (
+{user && interlocuteurId != null && interlocuteurId !== user.id && (ouvrirChat || !estMonBien) && (
   <ChatWidget
+    key={`${bien.id}-${interlocuteurId}`}
     bienId={bien.id}
-    agentId={bien.agent}
-    agentName={bien.agent_nom || "Agence Wuro Am"}
+    agentId={interlocuteurId}
+    agentName={estMonBien ? "" : bien.agent_nom || "Agence Wuro Am"}
+    defaultOpen={ouvrirChat}
   />
 )}
     </main>

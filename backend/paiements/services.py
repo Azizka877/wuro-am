@@ -1,8 +1,9 @@
 import os
 import requests
-import json
 from django.db import IntegrityError, transaction
 from biens.models import RendezVous  
+from datetime import timedelta
+from django.utils import timezone
 
 PAYDUNYA_BASE_URL = "https://app.paydunya.com/sandbox-api/v1"  # Sandbox
 # En production : "https://app.paydunya.com/api/v1"
@@ -49,7 +50,7 @@ def creer_facture_visite(paiement, return_url, cancel_url):
             f"{PAYDUNYA_BASE_URL}/checkout-invoice/create",
             headers=HEADERS,
             json=payload,
-            timeout=30
+            timeout=10
         )
         
         

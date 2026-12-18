@@ -108,6 +108,7 @@ class Favori(models.Model):
     
     class Meta:
         unique_together = ['user', 'bien']
+        ordering = ["-date_ajout"]
     
     def __str__(self):
         return f"{self.user} → {self.bien.titre}"
@@ -168,14 +169,12 @@ class RendezVous(models.Model):
         verbose_name = 'Rendez-vous'
         verbose_name_plural = 'Rendez-vous'
         constraints = [
-            # Un agent ne peut pas avoir 2 RDV ACTIFS au même créneau.
             models.UniqueConstraint(
                 fields=['agent', 'date', 'heure'],
                 condition=models.Q(statut__in=['en_attente', 'confirme']),
-                name='rdv_unique_creneau_actif',
+                name='rdv_creneau_unique',
             ),
         ]
-    
     def __str__(self):
         return f"{self.client} → {self.bien.titre} ({self.date} {self.heure})"
 

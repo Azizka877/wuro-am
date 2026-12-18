@@ -15,6 +15,8 @@ class Message(models.Model):
     sender = models.ForeignKey(User, on_delete=models.CASCADE, related_name='sent_messages')
     receiver = models.ForeignKey(User, on_delete=models.CASCADE, related_name='received_messages')
     content = models.TextField()
+    audio = models.URLField("Message vocal", blank=True, null=True)
+    duree = models.PositiveIntegerField("Durée (s)", blank=True, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
     is_read = models.BooleanField(default=False)
 
@@ -35,13 +37,12 @@ def notify_new_message(sender, instance, created, **kwargs):
     if not created:
         return
 
-    # 1) Notification in-app → la cloche de la navbar
     Notification.objects.create(
         user=instance.receiver,
         type_notification=Notification.Type.NOUVEAU_MESSAGE,
         titre=f"Nouveau message de {instance.sender.first_name or instance.sender.email}",
-        corps=instance.content[:140],
-        url=f"/biens/{instance.bien_id}",   # la page où vit le ChatWidget
+        corps=instance.content[:140] or "🎤 Message vocal",
+        url=f"/biens/{instance.bien_id}?chat=1&expediteur={instance.sender_id}",
     )
 
     # 2) Email en best effort : ne doit jamais bloquer un message
@@ -50,7 +51,7 @@ def notify_new_message(sender, instance, created, **kwargs):
             subject="Nouveau message sur Wuro Am",
             message=(
                 f"{instance.sender.first_name or instance.sender.email} vous a envoye un message "
-                f"concernant {instance.bien.titre} :\n\n{instance.content}"
+                f"concernant {instance.bien.titre} :\n\n{instance.content or '(message vocal)'}"
             ),
             from_email=None,   # → DEFAULT_FROM_EMAIL
             recipient_list=[instance.receiver.email],

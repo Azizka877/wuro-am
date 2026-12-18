@@ -2,8 +2,19 @@ from rest_framework import serializers
 from .models import Alerte, Bien, Disponibilite, ImageBien, Localisation, Favori, Avis, QuartierGuide, RendezVous, Reservation
 from core.utils import calculer_distance_km, AEROPORT_AIBD, get_sea_reference
 from django.core.cache import cache
+from django.db import transaction
+from urllib.error import URLError
+
+from cloudinary.exceptions import Error as CloudinaryError
+from rest_framework.exceptions import APIException
 
 
+class StockageImagesIndisponible(APIException):
+    """Erreur 503 propre si Cloudinary echoue, au lieu d'un 500 brut."""
+    status_code = 503
+    default_detail = ("Le service d'hébergement des images est momentanément "
+                      "indisponible. Le bien n'a pas été enregistré, réessaie.")
+    default_code = "stockage_indisponible"
 
 class LocalisationSerializer(serializers.ModelSerializer):
     class Meta:
@@ -156,20 +167,28 @@ class BienCreateUpdateSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         image_file = validated_data.pop('image_principale', None)
         images_supp = validated_data.pop('images_supplementaires', [])
-        bien = super().create(validated_data)
 
-        ordre = 0
-        if image_file:
-            ImageBien.objects.create(bien=bien, image=image_file, is_principale=True, ordre=0)
-            ordre = 1
+        try:
+            with transaction.atomic():
+                bien = super().create(validated_data)
 
-        for i, img in enumerate(images_supp):
-            ImageBien.objects.create(
-                bien=bien,
-                image=img,
-                is_principale=(not image_file and i == 0),  # 1re image = principale si pas de principale
-                ordre=ordre + i
-            )
+                ordre = 0
+                if image_file:
+                    ImageBien.objects.create(bien=bien, image=image_file,
+                                             is_principale=True, ordre=0)
+                    ordre = 1
+
+                for i, img in enumerate(images_supp):
+                    ImageBien.objects.create(
+                        bien=bien,
+                        image=img,
+                        is_principale=(not image_file and i == 0),  # 1re image = principale si pas de principale
+                        ordre=ordre + i
+                    )
+        except (CloudinaryError, URLError):
+            # transaction.atomic() a déjà annulé le Bien et les images déjà insérées
+            raise StockageImagesIndisponible
+
         return bien
     
     def update(self, instance, validated_data):

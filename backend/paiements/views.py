@@ -7,6 +7,9 @@ from .serializers import PaiementVisiteSerializer, InitierPaiementSerializer
 from .services import creer_facture_visite, verifier_statut_paydunya, creer_rdv_apres_paiement
 from biens.models import Bien, RendezVous
 import os
+from datetime import timedelta
+from django.utils import timezone
+
 
 class PaiementListView(generics.ListAPIView):
     serializer_class = PaiementVisiteSerializer
@@ -45,17 +48,22 @@ def initier_paiement(request):
             status=400,
         )
 
-    # Reprise : un paiement en_attente existe-t-il déjà pour ce bien ?
+    recent = timezone.now() - timedelta(hours=2)
+
+    # Nettoyage : les vieux en_attente deviennent echoue (pas de "en attente" éternel dans l'historique)
+    PaiementVisite.objects.filter(
+        user=request.user, bien=bien, status='en_attente', created_at__lt=recent,
+    ).update(status='echoue')
+
     existing = PaiementVisite.objects.filter(
-        user=request.user, bien=bien, status='en_attente'
+        user=request.user, bien=bien, status='en_attente',
+        created_at__gte=recent,
     ).exclude(paydunya_invoice_url='').first()
 
     if existing:
         if existing.date_visite == date_visite and existing.heure_visite == heure_visite:
-            # même créneau → même facture (pas de double débit)
             return Response({'paiement': PaiementVisiteSerializer(existing).data,
                              'invoice_url': existing.paydunya_invoice_url})
-        # créneau changé → on abandonne l'ancienne facture
         existing.status = 'echoue'
         existing.save(update_fields=['status'])
 
@@ -95,8 +103,6 @@ def initier_paiement(request):
 @api_view(['POST'])
 @permission_classes([permissions.AllowAny])
 def webhook_paydunya(request):
-    """Webhook PayDunya. On ne fait PAS confiance au payload :
-    on redemande la vérité à PayDunya avec le token de la facture."""
     invoice = request.data.get('data', {}).get('invoice', {})
     token = invoice.get('token', '')
     paiement_id = invoice.get('custom_data', {}).get('paiement_id')
@@ -109,11 +115,18 @@ def webhook_paydunya(request):
     except PaiementVisite.DoesNotExist:
         return Response({'status': 'not_found'}, status=404)
 
-    etat = verifier_statut_paydunya(token)
-    if etat is None:
-        # PayDunya injoignable → on se rabat sur le payload (moins sûr, mais évite de perdre la confirmation)
-        etat = str(invoice.get('status', '')).lower()
+    # 🔒 le webhook ne vaut QUE pour le token stocké à l'initiation
+    if not paiement.paydunya_token or (token and token != paiement.paydunya_token):
+        return Response({'status': 'ignored'}, status=200)
 
+    etat = verifier_statut_paydunya(paiement.paydunya_token)  # ← toujours le token stocké
+    if etat is None:
+        etat_payload = str(invoice.get('status', '')).lower()
+        if etat_payload == 'completed':
+            # PayDunya injoignable : on NE CROIT PAS le payload, on laisse en_attente
+            return Response({'status': 'pending_verification'}, status=200)
+        etat = etat_payload  
+        
     if etat == 'completed' and paiement.status != 'paye':
         # 1️⃣ d'abord le statut (le helper exige status='paye')
         paiement.status = 'paye'

@@ -12,11 +12,14 @@ class MessageListCreateView(generics.ListCreateAPIView):
     def get_queryset(self):
         user = self.request.user
         bien_id = self.request.query_params.get('bien')
-        
+        avec_id = self.request.query_params.get('avec')
+
         queryset = Message.objects.filter(Q(sender=user) | Q(receiver=user))
         if bien_id:
             queryset = queryset.filter(bien_id=bien_id)
-        
+        if avec_id:
+            queryset = queryset.filter(Q(sender_id=avec_id) | Q(receiver_id=avec_id))
+
         return queryset.select_related('sender', 'receiver').order_by('created_at')
 
     def perform_create(self, serializer):

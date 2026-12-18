@@ -107,3 +107,54 @@
 .leaflet-container {
   font-family: var(--font-sans), system-ui, sans-serif;
 }
+
+
+/* ============================================
+   Anneau lumineux rotatif (modales)
+   ============================================ */
+@property --angle {
+  syntax: "<angle>";
+  initial-value: 0deg;
+  inherits: false;
+}
+
+:root { --angle: 0deg; } /* repli : anneau statique sans @property */
+
+@keyframes rotation-lumiere {
+  to { --angle: 360deg; }
+}
+
+.bordure-lumineuse {
+  position: absolute;
+  inset: -3px;
+  z-index: 0;
+  border-radius: inherit;
+  background: conic-gradient(
+    from var(--angle),
+    transparent 0deg,
+    var(--color-primary, #4f46e5) 45deg,  /* indigo Wuro Am */
+    #f59e0b 85deg,                         /* touche dorée */
+    transparent 145deg,
+    transparent 195deg,
+    var(--color-primary, #4f46e5) 235deg,
+    var(--color-accent, #10b981) 275deg,   /* touche émeraude */
+    transparent 335deg
+  );
+  animation: rotation-lumiere 6s linear infinite;
+}
+
+/* Halo flou qui accompagne les comètes */
+.bordure-lumineuse::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: inherit;
+  filter: blur(10px);
+  z-index: -1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bordure-lumineuse { animation: none; }
+  .bordure-lumineuse::after { display: none; }
+}

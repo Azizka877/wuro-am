@@ -1,8 +1,9 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
+import BulleVocal from "@/components/BulleVocal";
 import { motion, AnimatePresence } from "framer-motion";
-import { Check, Loader2, MessageCircle, Pencil, Send, Trash2, X } from "lucide-react";
+import { Check, Loader2, MessageCircle, Pencil, Send, Trash2, X,  Mic } from "lucide-react";
 import {
   useMessages,
   useSendMessage,
@@ -14,35 +15,70 @@ import { useAuthStore } from "@/stores/auth-store";
 import { useUIStore } from "@/stores/ui-store";
 import { format } from "date-fns";
 import { fr } from "date-fns/locale";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { api } from "@/lib/api";
 
 interface ChatWidgetProps {
   bienId: number;
   agentId: number;
   agentName: string;
+  defaultOpen?: boolean; 
 }
 
-export default function ChatWidget({ bienId, agentId, agentName }: ChatWidgetProps) {
-  const [isOpen, setIsOpen] = useState(false);
+export default function ChatWidget({ bienId, agentId, agentName, defaultOpen=false }: ChatWidgetProps) {
+  const [isOpen, setIsOpen] = useState(defaultOpen);
   const [input, setInput] = useState("");
   const [editantId, setEditantId] = useState<number | null>(null);
   const [enSuppressionId, setEnSuppressionId] = useState<number | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  const [enregistrement, setEnregistrement] = useState(false);
+  const [secondes, setSecondes] = useState(0);
+  const [erreurMicro, setErreurMicro] = useState("");
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const timerRef = useRef<number | null>(null);
+  const secondesRef = useRef(0);
+  const queryClient = useQueryClient();
+  
 
   const { isAuthenticated, user } = useAuthStore();
   const { setLoginModalOpen } = useUIStore();
-  const { data: messages, isLoading } = useMessages(bienId);
+  const { data: messages, isLoading } = useMessages(bienId, agentId);
   const sendMessage = useSendMessage();
   const modifier = useModifierMessage(bienId);
   const supprimer = useSupprimerMessage(bienId);
 
   const messagesList = Array.isArray(messages) ? messages : [];
+    // Nom de l'interlocuteur : prop si fournie, sinon déduit des messages (cas propriétaire qui répond)
+  const nomInterlocuteur =
+    agentName || messagesList.find((m) => m.sender !== user?.id)?.sender_name || "cet utilisateur";
 
   useEffect(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
   }, [messages]);
+
+ useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    const hauteur = el.scrollHeight + (el.offsetHeight - el.clientHeight);
+    el.style.height = `${Math.min(hauteur, 120)}px`;
+    el.style.overflowY = hauteur > 120 ? "auto" : "hidden";
+  }, [input]);
+  
+useEffect(() => {
+  return () => {
+    recorderRef.current?.stop();
+    if (timerRef.current) clearInterval(timerRef.current);
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+  };
+}, []);
+
 
   const annulerEdition = () => {
     setEditantId(null);
@@ -60,10 +96,9 @@ export default function ChatWidget({ bienId, agentId, agentName }: ChatWidgetPro
     inputRef.current?.focus();
   };
 
-  const handleSend = (e: React.FormEvent) => {
-    e.preventDefault();
+   const envoyer = () => {
     const texte = input.trim();
-    if (!texte) return;
+    if (!texte || sendMessage.isPending || modifier.isPending) return;
 
     if (editantId != null) {
       modifier.mutate(
@@ -74,6 +109,127 @@ export default function ChatWidget({ bienId, agentId, agentName }: ChatWidgetPro
       sendMessage.mutate({ bien: bienId, receiver: agentId, content: texte });
       setInput("");
     }
+  };
+
+ const envoyerVocalMutation = useMutation({
+  mutationFn: async (formData: FormData) => {
+    const { data } = await api.post("/messages/", formData); // ← MÊME chemin que useSendMessage
+    return data;
+  },
+  onSuccess: () => {
+    queryClient.invalidateQueries({ queryKey: ["messages"] });
+  },
+  onError: () => {
+    setErreurMicro("L'envoi du vocal a échoué, réessaie.");
+    setTimeout(() => setErreurMicro(""), 4000);
+  },
+});
+
+
+
+const formatTemps = (s: number) =>
+  `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+const nettoyerMicro = () => {
+  if (timerRef.current) {
+    clearInterval(timerRef.current);
+    timerRef.current = null;
+  }
+  streamRef.current?.getTracks().forEach((t) => t.stop());
+  streamRef.current = null;
+  recorderRef.current = null;
+  setEnregistrement(false);
+  setSecondes(0);
+  secondesRef.current = 0;
+};
+
+const arreterEnregistrement = () => {
+  if (recorderRef.current && recorderRef.current.state !== "inactive") {
+    recorderRef.current.stop(); // onstop fera l'envoi ET le nettoyage
+  } else {
+    nettoyerMicro(); // sécurité : recorder déjà mort, on referme juste la barre
+  }
+};
+
+const annulerEnregistrement = () => {
+  if (recorderRef.current) recorderRef.current.onstop = null; // bloque l'envoi
+  recorderRef.current?.stop();
+  nettoyerMicro();
+};
+
+const envoyerVocal = (blob: Blob, duree: number) => {
+  const fd = new FormData();
+  fd.append("bien", String(bienId));
+  fd.append("receiver", String(agentId));
+  fd.append("duree", String(duree));
+  const extension = blob.type.includes("mp4")
+    ? "m4a"
+    : blob.type.includes("ogg")
+      ? "ogg"
+      : "webm";
+  fd.append(
+    "fichier_audio",
+    new File([blob], `vocal-${Date.now()}.${extension}`, { type: blob.type })
+  );
+  envoyerVocalMutation.mutate(fd);
+};
+
+const demarrerEnregistrement = async () => {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    streamRef.current = stream;
+
+    const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+      ? "audio/webm;codecs=opus"
+      : MediaRecorder.isTypeSupported("audio/mp4")
+        ? "audio/mp4"
+        : MediaRecorder.isTypeSupported("audio/ogg;codecs=opus")
+          ? "audio/ogg;codecs=opus"
+          : "";
+
+    const rec = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+    chunksRef.current = [];
+
+    rec.ondataavailable = (e) => {
+      if (e.data.size > 0) chunksRef.current.push(e.data);
+    };
+
+     rec.onstop = () => {
+      // 1) on capture TOUT avant le moindre nettoyage
+      const blob = new Blob(chunksRef.current, { type: rec.mimeType || "audio/webm" });
+      const duree = secondesRef.current;   // ← capturée AVANT que quiconque la remette à zéro
+
+      // 2) seulement maintenant, on nettoie
+      nettoyerMicro();
+
+      // 3) anti-tap : prévenir au lieu de mourir en silence
+      if (blob.size === 0 || duree < 1) {
+        setErreurMicro("Vocal trop court, réessaie.");
+        setTimeout(() => setErreurMicro(""), 3000);
+        return;
+      }
+      envoyerVocal(blob, duree);
+    };
+
+    rec.start();
+    recorderRef.current = rec;
+    setEnregistrement(true);
+    setErreurMicro("");
+
+    timerRef.current = window.setInterval(() => {
+      secondesRef.current += 1;
+      setSecondes(secondesRef.current);
+      if (secondesRef.current >= 120) arreterEnregistrement(); // max 2 min
+    }, 1000);
+  } catch {
+    setErreurMicro("Micro inaccessible. Autorise le microphone dans ton navigateur.");
+    setTimeout(() => setErreurMicro(""), 4000);
+  }
+};
+
+  const handleSend = (e: React.FormEvent) => {
+    e.preventDefault();
+    envoyer();
   };
 
   if (!isAuthenticated) {
@@ -120,11 +276,13 @@ export default function ChatWidget({ bienId, agentId, agentName }: ChatWidgetPro
                 <MessageCircle size={20} />
               </div>
               <div>
-                <div className="font-semibold text-sm">Discuter avec l&apos;agent</div>
-                <div className="text-xs text-white/70">{agentName}</div>
+                <div className="font-semibold text-sm">
+                  {agentName ? "Discuter avec l'agent" : "Conversation"}
+                </div>
+                <div className="text-xs text-white/70">{nomInterlocuteur}</div>
               </div>
             </div>
-
+           
             {/* Messages */}
             <div ref={scrollRef} className="flex-1 overflow-y-auto p-4 space-y-3">
               {isLoading ? (
@@ -185,14 +343,19 @@ export default function ChatWidget({ bienId, agentId, agentName }: ChatWidgetPro
                           </div>
                         ) : (
                           <>
-                            <p className="whitespace-pre-line break-words">{msg.content}</p>
-                            <div className={`text-[10px] mt-1 ${isMe ? "text-white/60" : "text-muted"}`}>
+                            {msg.audio ? (
+                          <BulleVocal url={msg.audio} duree={msg.duree} mien={msg.sender === user?.id} />
+                        ) : (
+                          <p className="whitespace-pre-wrap break-words text-sm">{msg.content}</p>
+                        )}
+                                                    <div className={`text-[10px] mt-1 ${isMe ? "text-white/60" : "text-muted"}`}>
                               {format(new Date(msg.created_at), "HH:mm", { locale: fr })}
                             </div>
 
-                            {/* Actions au survol : mes messages, hors édition et hors confirmation */}
-                            {isMe && !enEdition && (
-                              <div className="absolute -top-2 -left-2 flex gap-1 opacity-0 transition group-hover:opacity-100">
+                          {/* Actions au survol : mes messages, hors édition */}
+                          {isMe && !enEdition && (
+                            <div className="absolute -top-2 -left-2 flex gap-1 opacity-0 transition group-hover:opacity-100">
+                              {!msg.audio && (
                                 <button
                                   type="button"
                                   aria-label="Modifier"
@@ -201,16 +364,17 @@ export default function ChatWidget({ bienId, agentId, agentName }: ChatWidgetPro
                                 >
                                   <Pencil size={11} className="text-foreground" />
                                 </button>
-                                <button
-                                  type="button"
-                                  aria-label="Supprimer"
-                                  onClick={() => setEnSuppressionId(msg.id)}
-                                  className="rounded-full bg-white p-1.5 shadow-md ring-1 ring-border hover:bg-red-50"
-                                >
-                                  <Trash2 size={11} className="text-red-500" />
-                                </button>
-                              </div>
-                            )}
+                              )}
+                              <button
+                                type="button"
+                                aria-label="Supprimer"
+                                onClick={() => setEnSuppressionId(msg.id)}
+                                className="rounded-full bg-white p-1.5 shadow-md ring-1 ring-border hover:bg-red-50"
+                              >
+                                <Trash2 size={11} className="text-red-500" />
+                              </button>
+                            </div>
+                          )}
                           </>
                         )}
                       </div>
@@ -234,32 +398,85 @@ export default function ChatWidget({ bienId, agentId, agentName }: ChatWidgetPro
                   </button>
                 </div>
               )}
-              <div className="flex items-center gap-2">
-                <input
-                  ref={inputRef}
-                  type="text"
-                  value={input}
-                  onChange={(e) => setInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape") toutFermer();
-                  }}
-                  placeholder={editantId != null ? "Modifiez votre message…" : "Écrivez un message..."}
-                  className="flex-1 px-4 py-2.5 bg-surface rounded-full text-sm border border-border focus:outline-none focus:border-primary"
-                />
-                <button
-                  type="submit"
-                  disabled={!input.trim() || sendMessage.isPending || modifier.isPending}
-                  className="w-10 h-10 bg-primary text-white rounded-full flex items-center justify-center hover:bg-primary-hover transition-colors disabled:opacity-50"
-                >
-                  {sendMessage.isPending || modifier.isPending ? (
-                    <Loader2 size={16} className="animate-spin" />
-                  ) : editantId != null ? (
-                    <Check size={16} />
-                  ) : (
-                    <Send size={16} />
-                  )}
-                </button>
-              </div>
+              {erreurMicro && (
+              <p className="px-3 pb-1 text-xs text-red-500">{erreurMicro}</p>
+            )}
+
+            {enregistrement ? (
+  <div className="flex w-full items-center gap-3 rounded-2xl bg-red-50 px-4 py-3">
+    <span className="relative flex h-3 w-3 shrink-0">
+      <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-red-400 opacity-75" />
+      <span className="relative inline-flex h-3 w-3 rounded-full bg-red-500" />
+    </span>
+    <span className="text-sm font-semibold tabular-nums text-red-600">
+      {formatTemps(secondes)}
+    </span>
+    <span className="flex-1 text-sm text-red-500">Enregistrement en cours…</span>
+    <button
+      type="button"
+      onClick={annulerEnregistrement}
+      title="Annuler"
+      className="rounded-full p-2 text-red-500 transition hover:bg-red-100"
+    >
+      <Trash2 size={18} />
+    </button>
+    <button
+      type="button"
+      onClick={arreterEnregistrement}
+      title="Envoyer le vocal"
+      className="rounded-full bg-red-500 p-2 text-white transition hover:bg-red-600"
+    >
+      <Send size={18} />
+    </button>
+  </div>
+) : (
+  <div className="flex items-end gap-2">
+    {editantId == null && (
+      <button
+        type="button"
+        onClick={demarrerEnregistrement}
+        title="Message vocal"
+        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gray-100 text-gray-600 transition hover:bg-gray-200"
+      >
+        <Mic size={20} />
+      </button>
+    )}
+
+    <textarea
+      ref={inputRef}
+      rows={1}
+      value={input}
+      onChange={(e) => setInput(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          toutFermer();
+          return;
+        }
+        if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+          e.preventDefault();
+          envoyer();
+        }
+      }}
+      placeholder={editantId != null ? "Modifiez votre message…" : "Écrivez un message..."}
+      className="max-h-[120px] flex-1 resize-none px-4 py-2.5 bg-surface rounded-2xl text-sm border border-border focus:outline-none focus:border-primary leading-6"
+    />
+
+    <button
+      type="submit"
+      disabled={!input.trim() || sendMessage.isPending || modifier.isPending}
+      className="w-10 h-10 shrink-0 bg-primary text-white rounded-full flex items-center justify-center hover:bg-primary-hover transition-colors disabled:opacity-50"
+    >
+      {sendMessage.isPending || modifier.isPending ? (
+        <Loader2 size={16} className="animate-spin" />
+      ) : editantId != null ? (
+        <Check size={16} />
+      ) : (
+        <Send size={16} />
+      )}
+    </button>
+  </div>
+)}
+              
             </form>
           </motion.div>
         )}

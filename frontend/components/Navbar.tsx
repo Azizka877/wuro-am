@@ -4,7 +4,8 @@ import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { 
   Menu, X, Home, Building2, Tag, Phone, Scale,
-  User, LogOut, Heart, PlusCircle, LayoutDashboard , MapPin
+  User, LogOut, Heart, PlusCircle, LayoutDashboard , MapPin, 
+  FileText
 } from "lucide-react";
 import { useFavorisCount } from "@/hooks/use-favoris";
 import Link from "next/link";
@@ -135,6 +136,13 @@ export default function Navbar() {
               </Link>
             {isAuthenticated && <PopoverNotifications isAuthenticated={isAuthenticated} />}
               {/* ⬅️ DASHBOARD UNIQUEMENT POUR LES AGENTS */}
+              <Link
+              href="/mon-dossier"
+              className="w-9 h-9 flex items-center justify-center rounded-full text-secondary hover:text-primary hover:bg-surface transition-all"
+              title="Mon dossier de location"
+            >
+              <FileText size={18} />
+            </Link>
               {isAgent && (
                 <Link 
                   href="/dashboard" 
