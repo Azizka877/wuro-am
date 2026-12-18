@@ -1,4 +1,3 @@
-# users/auth_views.py
 from django.conf import settings
 from rest_framework import status, permissions
 from rest_framework.response import Response
@@ -7,19 +6,22 @@ from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
-from .serializers import CustomTokenObtainPairSerializer   # ⬅️ AJOUT 1
-from .throttles import AuthRateThrottle                    # ⬅️ AJOUT 2
+from .serializers import CustomTokenObtainPairSerializer
+from .throttles import AuthRateThrottle
 
 REFRESH_COOKIE = "refresh_token"
 
 
-def _cookie_kwargs():
+def _cookie_kwargs() -> dict:
+    """Un seul endroit qui décide des attributs du cookie."""
+    secure = not settings.DEBUG
     return dict(
-        key=REFRESH_COOKIE,
         httponly=True,
-        secure=not settings.DEBUG,   # ⬅️ AJOUT 3 : dev http://localhost OK ; prod forcé True
-        samesite="Lax",
-        domain=getattr(settings, "AUTH_COOKIE_DOMAIN", None),
+        secure=secure,
+        # dev  : localhost:3000 -> localhost:8000 = same-site, Lax suffit
+        # prod : xxx.vercel.app -> xxx.onrender.com = cross-site, il faut None+Secure
+        samesite="None" if secure else "Lax",
+        domain=getattr(settings, "AUTH_COOKIE_DOMAIN", None) or None,
         path="/",
         max_age=int(settings.SIMPLE_JWT["REFRESH_TOKEN_LIFETIME"].total_seconds()),
     )
@@ -27,12 +29,12 @@ def _cookie_kwargs():
 
 def pose_refresh_cookie(response, refresh: str) -> None:
     """Posé par Login ET Register — une seule source de vérité."""
-    response.set_cookie(value=refresh, **_cookie_kwargs())
+    response.set_cookie(REFRESH_COOKIE, refresh, **_cookie_kwargs())
 
 
 class LoginView(TokenObtainPairView):
     """Retourne { access, user } ; le refresh part en cookie HttpOnly."""
-    serializer_class = CustomTokenObtainPairSerializer   # ⬅️ SANS ÇA : data['user'] disparaît !
+    serializer_class = CustomTokenObtainPairSerializer   # sans ça, data['user'] disparaît
     throttle_classes = [AuthRateThrottle]
 
     def post(self, request, *args, **kwargs):
@@ -51,10 +53,10 @@ class RefreshView(TokenRefreshView):
         if REFRESH_COOKIE in request.COOKIES:
             data = request.data.dict() if hasattr(request.data, "dict") else dict(request.data)
             data.setdefault("refresh", request.COOKIES[REFRESH_COOKIE])
-            request._full_data = data   # (astuce standard : SimpleJWT lit request.data)
+            request._full_data = data
         response = super().post(request, *args, **kwargs)
         if response.status_code == 200:
-            new_refresh = response.data.pop("refresh", None)   # rotation → re-pose le cookie
+            new_refresh = response.data.pop("refresh", None)   # rotation -> re-pose le cookie
             if new_refresh:
                 pose_refresh_cookie(response, new_refresh)
         return response
