@@ -18,7 +18,7 @@ export default function FeaturedProperties() {
   const { isAuthenticated } = useAuthStore();
   const { setLoginModalOpen } = useUIStore();
 
-  const properties = Array.isArray(data) ? data : data?.results ?? [];
+  const properties = Array.isArray(data) ? data : [];
 
   if (isLoading) {
     return (

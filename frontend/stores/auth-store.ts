@@ -10,10 +10,12 @@ import type { User } from "@/types/user";
 
 interface AuthState {
   user: User | null;
-  accessToken: string | null;   // mémoire vive UNIQUEMENT
+  accessToken: string | null;   
   isAuthenticated: boolean;
   isAgent: boolean;
   hydrated: boolean;
+  _hasHydrated: boolean;
+  setHasHydrated: (v: boolean) => void;
   setUser: (user: User | null) => void;
   setAccessToken: (token: string | null) => void;
   logout: () => void;
@@ -30,6 +32,8 @@ export const useAuthStore = create<AuthState>()(
       isAuthenticated: false,
       isAgent: false,
       hydrated: false,
+      _hasHydrated: false,
+      setHasHydrated: (v) => set({ _hasHydrated: v }),
       setUser: (user) =>
         set({ user, isAuthenticated: !!user, isAgent: user?.est_agent ?? false }),
       setAccessToken: (accessToken) => set({ accessToken }),
