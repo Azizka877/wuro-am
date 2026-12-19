@@ -1,8 +1,9 @@
 import os
 from pathlib import Path
 from dotenv import load_dotenv
-from urllib.parse import urlparse
 from datetime import timedelta
+from urllib.parse import urlparse, unquote
+from django.core.exceptions import ImproperlyConfigured
 
 load_dotenv()
 
@@ -10,7 +11,10 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 DEBUG = os.getenv("DEBUG", "False").lower() == "true"
 
-SECRET_KEY = os.getenv('SECRET_KEY', 'django-insecure-change-me-in-production')
+SECRET_KEY = os.getenv("SECRET_KEY")
+
+if not SECRET_KEY:
+    raise ImproperlyConfigured("SECRET_KEY est manquante.")
 # AUTH_COOKIE_DOMAIN = None if DEBUG else os.getenv('AUTH_COOKIE_DOMAIN', '.wuroam.com')
 AUTH_COOKIE_DOMAIN = os.getenv("AUTH_COOKIE_DOMAIN", "") or None
 
@@ -99,25 +103,35 @@ TEMPLATES = [
 
 
 # ─── NEON POSTGRESQL ───
-tmp = urlparse(os.getenv('DATABASE_URL'))
+
+
+
+DATABASE_URL = os.getenv("DATABASE_URL")
+
+if not DATABASE_URL:
+    raise ImproperlyConfigured("DATABASE_URL est manquante.")
+
+tmp = urlparse(DATABASE_URL)
+
+if not all([tmp.hostname, tmp.username, tmp.password, tmp.path]):
+    raise ImproperlyConfigured("DATABASE_URL est invalide.")
 
 DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.postgresql',
-        'NAME': tmp.path.replace('/', ''),
-        'USER': tmp.username,
-        'PASSWORD': tmp.password,
-        'HOST': tmp.hostname,
-        'PORT': tmp.port or '5432',
-        'OPTIONS': {
-            'sslmode': 'require',
+    "default": {
+        "ENGINE": "django.db.backends.postgresql",
+        "NAME": unquote(tmp.path.lstrip("/")),
+        "USER": unquote(tmp.username),
+        "PASSWORD": unquote(tmp.password),
+        "HOST": tmp.hostname,
+        "PORT": tmp.port or "5432",
+        "OPTIONS": {
+            "sslmode": "require",
         },
-        # Neon suspend le compute (~5 min d'inactivité) et tue les sockets :
-        # connexion réutilisée max 60 s + health-check avant chaque réutilisation.
-        'CONN_MAX_AGE': 60,
-        'CONN_HEALTH_CHECKS': True,
+        "CONN_MAX_AGE": 60,
+        "CONN_HEALTH_CHECKS": True,
     }
 }
+
 
 # Password validation
 AUTH_PASSWORD_VALIDATORS = [
@@ -185,10 +199,17 @@ if os.environ.get("USE_CLOUDINARY") == "1":
         "API_SECRET": os.environ["CLOUDINARY_API_SECRET"],
     }
     STORAGES = {
-        "default": {"BACKEND": "cloudinary_storage.storage.MediaCloudinaryStorage"},
-        "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+        "default": {
+            "BACKEND": (
+                "cloudinary_storage.storage.MediaCloudinaryStorage"
+                if os.environ.get("USE_CLOUDINARY") == "1"
+                else "django.core.files.storage.FileSystemStorage"
+            ),
+        },
+        "staticfiles": {
+            "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
+        },
     }
-
 
 
 # PayDunya Configuration
