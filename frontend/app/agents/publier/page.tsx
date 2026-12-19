@@ -15,7 +15,9 @@ import { useLocalisations } from "@/hooks/use-localisations";
 import { urlVisiteValide, urlVideoValide } from "@/lib/urls-securisees";
 export default function PublierPage() {
   const router = useRouter();
-  const { isAuthenticated, isAgent, hydrated } = useAuthStore();
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const isAgent = useAuthStore((s) => s.isAgent);
+  const hydrated = useAuthStore((s) => s.hydrated);
   const { setRegisterModalOpen, setRegisterAsAgent } = useUIStore();
   const creer = useCreerBien();
   const { data: localisations = [] } = useLocalisations();

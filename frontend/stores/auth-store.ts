@@ -46,6 +46,7 @@ export const useAuthStore = create<AuthState>()(
     {
       name: "wuroam-auth",
       storage: createJSONStorage(() => localStorage),
+      skipHydration: true,
       partialize: (state) => ({ user: state.user }) as AuthState,
       merge: (persisted, current) => {
         const p = (persisted ?? {}) as Partial<AuthState>;
