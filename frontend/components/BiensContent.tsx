@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { useSearchParams, useRouter, usePathname } from "next/navigation";
 import { motion } from "framer-motion";
+import { Suspense } from "react";
 import {
    MapPin, Bed, Bath, Maximize, Heart, Loader2,
   Building2, LayoutGrid, Map as MapIcon,
@@ -185,7 +186,9 @@ useEffect(() => {
               </button>
             </div>
           </div>
-          <PropertyFilters />
+          <Suspense fallback={<div className="h-24" />}>
+            <PropertyFilters />
+          </Suspense>
         </div>
       </section>
 

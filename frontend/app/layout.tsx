@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import ErrorBoundary from "@/components/ErrorBoundary";
 import CompareBar from "@/components/CompareBar";
 import SessionBootstrap from "@/components/SessionBootstrap";
+import { Suspense } from "react";
 const geist = Geist({subsets:['latin'],variable:'--font-sans'});
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
@@ -39,7 +40,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body className={`${inter.variable} font-sans antialiased`}>
         <Providers>
           <SessionBootstrap />
-          <Navbar />
+          <Suspense fallback={null}>
+            <Navbar />
+          </Suspense>
           {/* pt-16 compense la navbar fixed (h-16 = 64px) */}
           <div className=" min-h-screen">
             <ErrorBoundary>
