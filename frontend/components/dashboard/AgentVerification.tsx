@@ -153,7 +153,7 @@ export default function AgentVerification({ verification }: AgentVerificationPro
             Téléversez une pièce d&apos;identité pour vérifier votre statut d&apos;agent.
           </p>
 
-          <div className="flex flex-col gap-3 md:flex-row">
+          <div className="flex flex-col gap-3 md:flex-row t">
             <label className="flex flex-1 cursor-pointer items-center gap-3 rounded-xl border border-dashed border-border p-4 hover:bg-surface focus-within:ring-2 focus-within:ring-primary/50">
               <Upload size={20} />
               <div className="min-w-0 flex-1">
