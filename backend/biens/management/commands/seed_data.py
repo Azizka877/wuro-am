@@ -1,23 +1,361 @@
-import os
-import requests
+"""Seed Wuro Am — catalogue immobilier sénégalais réaliste, avec vraies images.
+
+Comportement :
+  1. PURGE tous les biens existants (favoris, avis, RDV, paiements de visite
+     suivent en cascade) et tente de supprimer les fichiers distants
+     (Cloudinary) de chaque image avant l'effacement ;
+  2. recree 12 biens reels (Dakar, Saly, Thies, Ziguinchor, Saint-Louis)
+     avec de vraies photos, dont 6 en vedette pour la page d'accueil ;
+  3. idempotent : relancer = base remise a neuf, jamais de doublons.
+
+Apres le seed, pour purger les fichiers Cloudinary restants (anciens tests) :
+    python manage.py deleteorphanedmedia
+
+Usage :
+    python manage.py seed_data
+
+Comptes de demo (recrees si absents) :
+    proprietaire : demo_proprio / demo1234
+    agent        : demo_agent / demo1234
+"""
+import time
 from io import BytesIO
+
+import requests
 from django.core.files import File
 from django.core.management.base import BaseCommand
 from django.contrib.auth import get_user_model
-from django.conf import settings
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image
+
 from biens.models import Localisation, Bien, ImageBien
 
 User = get_user_model()
 
+# ---------------------------------------------------------------------------
+# Localisations (get_or_create : celles deja en base sont reutilisees)
+# ---------------------------------------------------------------------------
+LOCALISATIONS = [
+    {"ville": "Dakar", "quartier": "Almadies", "region": "Dakar"},
+    {"ville": "Dakar", "quartier": "Sacré-Cœur", "region": "Dakar"},
+    {"ville": "Dakar", "quartier": "Mermoz", "region": "Dakar"},
+    {"ville": "Dakar", "quartier": "Yoff", "region": "Dakar"},
+    {"ville": "Dakar", "quartier": "Médina", "region": "Dakar"},
+    {"ville": "Mbour", "quartier": "Saly", "region": "Thiès"},
+    {"ville": "Thiès", "quartier": "", "region": "Thiès"},
+    {"ville": "Ziguinchor", "quartier": "", "region": "Ziguinchor"},
+    {"ville": "Saint-Louis", "quartier": "", "region": "Saint-Louis"},
+]
+
+# ---------------------------------------------------------------------------
+# Catalogue : 12 biens, 6 en vedette (la home affiche 6 biens featured)
+# ---------------------------------------------------------------------------
+BIENS = [
+    {
+        "titre": "Villa contemporaine avec piscine — Almadies",
+        "description": (
+            "Superbe villa d'architecte aux Almadies : volumes lumineux, séjour "
+            "double hauteur, cuisine américaine équipée, suite parentale avec "
+            "dressing. Piscine à débordement, terrasse en teck, garage double. "
+            "Quartier calme et sécurisé, à 5 minutes de la corniche ouest."
+        ),
+        "prix": 185_000_000, "type_bien": "villa", "type_transaction": "vente",
+        "loc": ("Dakar", "Almadies"), "surface": 350, "chambres": 5,
+        "salles_de_bain": 4, "construit_en": 2021, "est_featured": True,
+        "equipements": ["Piscine", "Climatisation", "Garage double", "Terrasse", "Gardien", "Groupe électrogène"],
+        "images": [
+            "https://z-cdn.chatglm.cn/image-search-mcp/images-ppt/d7ccd4844518.jpg",
+            "https://z-cdn.chatglm.cn/image-search-mcp/images-ppt/cf0873749f1a.jpg",
+            "https://z-cdn.chatglm.cn/image-search-mcp/images-ppt/9b4673077b7a.jpg",
+        ],
+    },
+    {
+        "titre": "Villa R+1 familiale — Sacré-Cœur 2",
+        "description": (
+            "Belle villa R+1 dans une rue calme de Sacré-Cœur 2 : salon cathédrale, "
+            "4 chambres dont une suite au rez-de-chaussée, cuisine extérieure et "
+            "buanderie. Cour plantée, parking 2 véhicules, proche lycée français "
+            "et commerces du quartier."
+        ),
+        "prix": 78_000_000, "type_bien": "villa", "type_transaction": "vente",
+        "loc": ("Dakar", "Sacré-Cœur"), "surface": 240, "chambres": 4,
+        "salles_de_bain": 3, "construit_en": 2019, "est_featured": True,
+        "equipements": ["Climatisation", "Cour intérieure", "Parking", "Cuisine extérieure"],
+        "images": [
+            "https://z-cdn.chatglm.cn/image-search-mcp/images-ppt/b2668cfa601b.jpg",
+            "https://z-cdn.chatglm.cn/image-search-mcp/images-ppt/c9ac27fb4510.jpg",
+        ],
+    },
+    {
+        "titre": "Appartement 3 chambres vue océan — Almadies",
+        "description": (
+            "Au 6e étage d'une résidence sécurisée : appartement traversant avec "
+            "vue imprenable sur l'océan, séjour ouvert sur balcon filant, 3 chambres "
+            "climatisées, cuisine équipée. Piscine collective, ascenseur et parking "
+            "souterrain. Idéal investissement locatif haut standing."
+        ),
+        "prix": 65_000_000, "type_bien": "appartement", "type_transaction": "vente",
+        "loc": ("Dakar", "Almadies"), "surface": 140, "chambres": 3,
+        "salles_de_bain": 2, "construit_en": 2022, "est_featured": True,
+        "equipements": ["Vue mer", "Climatisation", "Ascenseur", "Piscine collective", "Parking sous-sol"],
+        "images": [
+            "https://z-cdn.chatglm.cn/image-search-mcp/images-ppt/27cee593ca72.jpg",
+            "https://z-cdn.chatglm.cn/image-search-mcp/images-ppt/d862735d3cc8.jpg",
+            "https://z-cdn.chatglm.cn/image-search-mcp/images-ppt/d1dfd126300a.jpg",
+        ],
+    },
+    {
+        "titre": "Villa de vacances avec piscine — Saly",
+        "description": (
+            "Nichée dans la station balnéaire de Saly, cette villa de vacances offre "
+            "piscine privée, jardin tropical et accès plage à pied. Entièrement "
+            "meublée et équipée, parfaite pour séjours longs ou location saisonnière. "
+            "Résidence avec gardiennage 24/7."
+        ),
+        "prix": 2_800_000, "type_bien": "villa", "type_transaction": "location",
+        "loc": ("Mbour", "Saly"), "surface": 260, "chambres": 4,
+        "salles_de_bain": 3, "construit_en": 2020, "est_featured": True,
+        "equipements": ["Piscine privée", "Meublé", "Jardin tropical", "Accès plage", "Gardien 24/7"],
+        "images": [
+            "https://z-cdn.chatglm.cn/image-search-mcp/images-ppt/64a8534052d9.jpg",
+            "https://z-cdn.chatglm.cn/image-search-mcp/images-ppt/bd50650a5762.jpg",
+            "https://z-cdn.chatglm.cn/image-search-mcp/images-ppt/3bbbf12c4f5b.jpg",
+        ],
+    },
+    {
+        "titre": "Appartement standing 2 chambres — Mermoz",
+        "description": (
+            "Résidence récente à Mermoz : appartement lumineux de 2 chambres avec "
+            "dressing, cuisine aménagée, balcon. Ascenseur, interphone vidéo, "
+            "parking privatif. À deux pas des commerces de l'avenue Cheikh Anta Diop."
+        ),
+        "prix": 32_000_000, "type_bien": "appartement", "type_transaction": "vente",
+        "loc": ("Dakar", "Mermoz"), "surface": 110, "chambres": 2,
+        "salles_de_bain": 2, "construit_en": 2021, "est_featured": False,
+        "equipements": ["Ascenseur", "Interphone vidéo", "Parking privatif", "Climatisation", "Dressing"],
+        "images": [
+            "https://z-cdn.chatglm.cn/image-search-mcp/images-ppt/d999311efe30.jpg",
+            "https://z-cdn.chatglm.cn/image-search-mcp/images-ppt/11f1efabcad0.jpg",
+        ],
+    },
+    {
+        "titre": "Studio meublé moderne — Yoff",
+        "description": (
+            "Studio entièrement meublé et climatisé, idéal jeune actif ou étudiant : "
+            "coin nuit, kitchenette équipée, salle d'eau moderne. Fibre optique "
+            "disponible. Quartier Yoff Atité, proche de l'aéroport Blaise-Diagne "
+            "des routes et de la plage de Yoff."
+        ),
+        "prix": 250_000, "type_bien": "appartement", "type_transaction": "location",
+        "loc": ("Dakar", "Yoff"), "surface": 45, "chambres": 1,
+        "salles_de_bain": 1, "construit_en": 2018, "est_featured": False,
+        "equipements": ["Meublé", "Climatisation", "Fibre optique", "Kitchenette équipée"],
+        "images": [
+            "https://z-cdn.chatglm.cn/image-search-mcp/images-ppt/f35af5128713.png",
+            "https://z-cdn.chatglm.cn/image-search-mcp/images-ppt/d9700a380574.jpg",
+        ],
+    },
+    {
+        "titre": "Terrain viabilisé 500 m² — Thiès centre",
+        "description": (
+            "Terrain plat et viabilisé de 500 m² dans un quartier résidentiel en "
+            "pleine expansion de Thiès : titre foncier disponible, eau et électricité "
+            "en bordure, voirie accessible. Idéal pour maison familiale ou "
+            "immeuble R+2."
+        ),
+        "prix": 15_000_000, "type_bien": "terrain", "type_transaction": "vente",
+        "loc": ("Thiès", ""), "surface": 500, "chambres": 0,
+        "salles_de_bain": 0, "construit_en": None, "est_featured": False,
+        "equipements": ["Titre foncier", "Viabilisé", "Voirie accessible"],
+        "images": [
+            "https://z-cdn.chatglm.cn/image-search-mcp/images-ppt/bc92aac09d02.jpg",
+            "https://z-cdn.chatglm.cn/image-search-mcp/images-ppt/eedafa54890e.jpg",
+        ],
+    },
+    {
+        "titre": "Terrain 1000 m² bord de mer — Saly Portudal",
+        "description": (
+            "Rare : terrain de 1000 m² avec accès direct à la plage de Saly Portudal. "
+            "Bail emphytéotique convertible, adapté à un projet de villa de luxe, "
+            "de résidence ou de petite structure hôtelière. Vue océan "
+            "panoramique, zone calme et recherchée."
+        ),
+        "prix": 45_000_000, "type_bien": "terrain", "type_transaction": "vente",
+        "loc": ("Mbour", "Saly"), "surface": 1000, "chambres": 0,
+        "salles_de_bain": 0, "construit_en": None, "est_featured": True,
+        "equipements": ["Vue mer", "Accès plage direct", "Bail convertible"],
+        "images": [
+            "https://z-cdn.chatglm.cn/image-search-mcp/images-ppt/14210b0a9d33.jpg",
+            "https://z-cdn.chatglm.cn/image-search-mcp/images-ppt/817c3490583a.jpg",
+        ],
+    },
+    {
+        "titre": "Maison familiale avec jardin — Ziguinchor",
+        "description": (
+            "Grande maison familiale en Casamance : jardin arboré de manguiers, "
+            "véranda couverte, 5 chambres spacieuses. Forage d'eau et groupe "
+            "électrogène inclus. Quartier résidentiel très calme, à 10 minutes "
+            "du centre de Ziguinchor."
+        ),
+        "prix": 38_000_000, "type_bien": "villa", "type_transaction": "vente",
+        "loc": ("Ziguinchor", ""), "surface": 320, "chambres": 5,
+        "salles_de_bain": 3, "construit_en": 2017, "est_featured": False,
+        "equipements": ["Jardin arboré", "Forage", "Véranda", "Groupe électrogène", "Parking multiple"],
+        "images": [
+            "https://z-cdn.chatglm.cn/image-search-mcp/images-ppt/5cfb40949b65.jpg",
+            "https://z-cdn.chatglm.cn/image-search-mcp/images-ppt/132e9639a516.jpg",
+        ],
+    },
+    {
+        "titre": "Plateau de bureaux 300 m² — Dakar Plateau",
+        "description": (
+            "Dans un immeuble d'affaires du Plateau : plateau de 300 m² entièrement "
+            "aménageable, climatisation centralisée, fibre dédiée. Accès sécurisé "
+            "24/7, deux ascenseurs, places de parking. Proche de l'avenue Léopold "
+            "Sédar Senghor et des institutions bancaires."
+        ),
+        "prix": 145_000_000, "type_bien": "bureau", "type_transaction": "vente",
+        "loc": ("Dakar", "Sacré-Cœur"), "surface": 300, "chambres": 0,
+        "salles_de_bain": 4, "construit_en": 2023, "est_featured": False,
+        "equipements": ["Climatisation centralisée", "Fibre dédiée", "Ascenseur", "Gardiennage 24/7", "Parking"],
+        "images": [
+            "https://z-cdn.chatglm.cn/image-search-mcp/images-ppt/47db4bf88165.jpg",
+            "https://z-cdn.chatglm.cn/image-search-mcp/images-ppt/d08a6e733bb0.jpg",
+        ],
+    },
+    {
+        "titre": "Local commercial avec vitrine — Médina",
+        "description": (
+            "Local de 60 m² avec grande vitrine sur rue passante de la Médina : "
+            "idéal boutique, quincaillerie ou restauration. Arrière-boutique et "
+            "sanitaires. Forte densité de passage, parking moto facile."
+        ),
+        "prix": 800_000, "type_bien": "commerce", "type_transaction": "location",
+        "loc": ("Dakar", "Médina"), "surface": 60, "chambres": 0,
+        "salles_de_bain": 1, "construit_en": 2015, "est_featured": False,
+        "equipements": ["Grande vitrine", "Arrière-boutique", "Sanitaires"],
+        "images": [
+            "https://z-cdn.chatglm.cn/image-search-mcp/images-ppt/6a01831c2526.jpg",
+            "https://z-cdn.chatglm.cn/image-search-mcp/images-ppt/51f98b1f65b8.jpg",
+        ],
+    },
+    {
+        "titre": "Maison de charme coloniale — Île de Saint-Louis",
+        "description": (
+            "Authentique maison coloniale restaurée sur l'île de Saint-Louis, "
+            "classée au patrimoine de l'UNESCO : hauts plafonds, murs ocres, patio "
+            "ombragé. Meublée avec goût, parfaite pour séjours touristiques ou "
+            "location longue durée. À quelques pas du pont Faidherbe."
+        ),
+        "prix": 450_000, "type_bien": "villa", "type_transaction": "location",
+        "loc": ("Saint-Louis", ""), "surface": 160, "chambres": 3,
+        "salles_de_bain": 2, "construit_en": 1935, "est_featured": True,
+        "equipements": ["Meublé", "Patio", "Architecture coloniale", "Centre-ville"],
+        "images": [
+            "https://z-cdn.chatglm.cn/image-search-mcp/images-ppt/de836e1497ab.jpg",
+            "https://z-cdn.chatglm.cn/image-search-mcp/images-ppt/c9741123c273.jpg",
+            "https://z-cdn.chatglm.cn/image-search-mcp/images-ppt/5d5104b1c98e.jpg",
+        ],
+    },
+]
+
+
+def telecharger_image(url, essais=3):
+    """Télécharge l'image, la normalise en JPEG et retourne un File prêt."""
+    for i in range(essais):
+        try:
+            rep = requests.get(
+                url, timeout=30, headers={"User-Agent": "Mozilla/5.0"}
+            )
+            rep.raise_for_status()
+            img = Image.open(BytesIO(rep.content))
+            img = img.convert("RGB")
+            if img.width > 1600:  # limite la taille des fichiers Cloudinary
+                img.thumbnail((1600, 1600))
+            tampon = BytesIO()
+            img.save(tampon, format="JPEG", quality=85)
+            tampon.seek(0)
+            return File(tampon)
+        except Exception:
+            if i == essais - 1:
+                raise
+            time.sleep(2)
+
 
 class Command(BaseCommand):
-    help = "Peuple la base de données avec 12 biens fictifs au Sénégal + images"
+    help = "Purge les biens existants puis crée 12 biens réels du Sénégal avec de vraies images."
 
-    def handle(self, *args, **kwargs):
-        self.stdout.write(self.style.NOTICE("🌱 Démarrage du seeding Wuro Am..."))
+    def handle(self, *args, **options):
+        self.stdout.write(self.style.NOTICE("=== Seed Wuro Am — catalogue immobilier ==="))
 
-        # ─── 1. Créer un utilisateur de démo ───
+        self._purger_biens()
+
+        proprio, agent = self._creer_utilisateurs()
+
+        localisations = {}
+        for loc in LOCALISATIONS:
+            obj, _ = Localisation.objects.get_or_create(
+                ville=loc["ville"], quartier=loc["quartier"],
+                defaults={"region": loc["region"]},
+            )
+            localisations[(loc["ville"], loc["quartier"])] = obj
+        self.stdout.write(self.style.SUCCESS(f"Localisations prêtes : {len(localisations)}"))
+
+        nb_biens = nb_images = 0
+        for data in BIENS:
+            loc = localisations[data["loc"]]
+            bien = Bien.objects.create(
+                titre=data["titre"],
+                description=data["description"],
+                prix=data["prix"],
+                type_bien=data["type_bien"],
+                type_transaction=data["type_transaction"],
+                localisation=loc,
+                surface=data["surface"],
+                chambres=data["chambres"],
+                salles_de_bain=data["salles_de_bain"],
+                status="disponible",
+                equipements=data["equipements"],
+                proprietaire=proprio,
+                agent=agent,
+                construit_en=data["construit_en"],
+                est_featured=data["est_featured"],
+            )
+            nb_biens += 1
+            nb_images += self._attacher_images(bien, data["images"])
+            vedette = " [VEDETTE]" if data["est_featured"] else ""
+            self.stdout.write(self.style.SUCCESS(f"  + {bien.titre}{vedette}"))
+
+        self.stdout.write(self.style.SUCCESS(
+            f"\nTerminé : {nb_biens} biens créés, {nb_images} images attachées "
+            f"({Bien.objects.filter(est_featured=True).count()} en vedette)."
+        ))
+        self.stdout.write(self.style.NOTICE(
+            "Comptes de démo : demo_proprio / demo1234 et demo_agent / demo1234"
+        ))
+        self.stdout.write(self.style.NOTICE(
+            "Pensez ensuite à : python manage.py deleteorphanedmedia "
+            "(nettoie les fichiers Cloudinary orphelins)."
+        ))
+
+    # ------------------------------------------------------------------ purge
+    def _purger_biens(self):
+        """Supprime les images (fichiers distants inclus) puis les biens."""
+        total_images = 0
+        for image in ImageBien.objects.select_related("bien").iterator():
+            try:
+                image.image.delete(save=False)  # supprime le fichier Cloudinary
+            except Exception:
+                pass  # chemin local disparu ou déjà absent : on continue
+            total_images += 1
+        total, details = Bien.objects.all().delete()
+        nb_biens = details.get("biens.Bien", 0) if isinstance(details, dict) else total
+        self.stdout.write(self.style.WARNING(
+            f"Purge : {nb_biens} bien(s) supprimé(s), "
+            f"{total_images} image(s) effacée(s)."
+        ))
+
+    # ------------------------------------------------------------- utilisateurs
+    def _creer_utilisateurs(self):
         proprio, _ = User.objects.get_or_create(
             username="demo_proprio",
             defaults={
@@ -46,326 +384,21 @@ class Command(BaseCommand):
         if not agent.password.startswith("pbkdf2"):
             agent.set_password("demo1234")
             agent.save()
+        return proprio, agent
 
-        self.stdout.write(self.style.SUCCESS(f"✅ Utilisateurs créés : {proprio}, {agent}"))
-
-        # ─── 2. Créer les localisations ───
-        locs_data = [
-            {"ville": "Dakar", "quartier": "Médina", "region": "Dakar"},
-            {"ville": "Dakar", "quartier": "Almadies", "region": "Dakar"},
-            {"ville": "Dakar", "quartier": "Yoff", "region": "Dakar"},
-            {"ville": "Dakar", "quartier": "Ngor", "region": "Dakar"},
-            {"ville": "Dakar", "quartier": "Plateau", "region": "Dakar"},
-            {"ville": "Dakar", "quartier": "Mermoz", "region": "Dakar"},
-            {"ville": "Thiès", "quartier": "", "region": "Thiès"},
-            {"ville": "Thiès", "quartier": "Kayar", "region": "Thiès"},
-            {"ville": "Saint-Louis", "quartier": "", "region": "Saint-Louis"},
-            {"ville": "Mbour", "quartier": "Saly", "region": "Thiès"},
-            {"ville": "Ziguinchor", "quartier": "", "region": "Ziguinchor"},
-        ]
-
-        localisations = {}
-        for loc in locs_data:
-            obj, _ = Localisation.objects.get_or_create(
-                ville=loc["ville"],
-                quartier=loc["quartier"],
-                defaults={"region": loc["region"]},
-            )
-            key = f"{loc['ville']}_{loc['quartier']}" if loc["quartier"] else loc["ville"]
-            localisations[key] = obj
-
-        self.stdout.write(self.style.SUCCESS(f"✅ {len(locs_data)} localisations créées"))
-
-        # ─── 3. Données des biens ───
-        biens_data = [
-            {
-                "titre": "Villa moderne 4 chambres - Médina",
-                "description": "Magnifique villa contemporaine avec jardin intérieur, garage double et terrasse panoramique. Quartier calme et sécurisé.",
-                "prix": 45_000_000,
-                "type_bien": "villa",
-                "loc_key": "Dakar_Médina",
-                "surface": 200,
-                "chambres": 4,
-                "salles_de_bain": 3,
-                "status": "disponible",
-                "equipements": ["Climatisation", "Parking", "Gardien", "Terrasse", "Jardin"],
-                "construit_en": 2020,
-                "est_featured": True,
-                "image_seed": "villa-medina-01",
-            },
-            {
-                "titre": "Appartement luxueux 3 chambres - Almadies",
-                "description": "Appartement haut standing avec vue sur l'océan, cuisine équipée, salon spacieux et accès piscine collective.",
-                "prix": 28_000_000,
-                "type_bien": "appartement",
-                "loc_key": "Dakar_Almadies",
-                "surface": 150,
-                "chambres": 3,
-                "salles_de_bain": 2,
-                "status": "disponible",
-                "equipements": ["Climatisation", "Parking", "Piscine", "Cuisine équipée"],
-                "construit_en": 2022,
-                "est_featured": True,
-                "image_seed": "appart-almadies-02",
-            },
-            {
-                "titre": "Terrain 500m² à Thiès",
-                "description": "Terrain plat et viabilisé, idéal pour construction résidentielle. Proche de la route principale et des commodités.",
-                "prix": 15_000_000,
-                "type_bien": "terrain",
-                "loc_key": "Thiès",
-                "surface": 500,
-                "chambres": 0,
-                "salles_de_bain": 0,
-                "status": "disponible",
-                "equipements": ["Viabilisé", "Titre foncier"],
-                "construit_en": None,
-                "est_featured": False,
-                "image_seed": "terrain-thies-03",
-            },
-            {
-                "titre": "Duplex 5 chambres avec piscine - Saly",
-                "description": "Somptueux duplex dans la station balnéaire de Saly. Piscine privée, jardin tropical, proche de la plage.",
-                "prix": 85_000_000,
-                "type_bien": "villa",
-                "loc_key": "Mbour_Saly",
-                "surface": 350,
-                "chambres": 5,
-                "salles_de_bain": 4,
-                "status": "disponible",
-                "equipements": ["Climatisation", "Parking", "Piscine", "Jardin", "Terrasse", "Gardien"],
-                "construit_en": 2021,
-                "est_featured": True,
-                "image_seed": "duplex-saly-04",
-            },
-            {
-                "titre": "Studio meublé moderne - Yoff",
-                "description": "Studio entièrement meublé idéal pour investissement locatif ou jeune actif. Proche de l'aéroport et des plages.",
-                "prix": 8_500_000,
-                "type_bien": "appartement",
-                "loc_key": "Dakar_Yoff",
-                "surface": 45,
-                "chambres": 1,
-                "salles_de_bain": 1,
-                "status": "disponible",
-                "equipements": ["Meublé", "Climatisation", "Internet"],
-                "construit_en": 2019,
-                "est_featured": False,
-                "image_seed": "studio-yoff-05",
-            },
-            {
-                "titre": "Villa traditionnelle rénovée - Ngor",
-                "description": "Charmante villa sénégalaise rénovée avec goût. Matériaux locaux, patio central, ambiance authentique insulaire.",
-                "prix": 65_000_000,
-                "type_bien": "villa",
-                "loc_key": "Dakar_Ngor",
-                "surface": 180,
-                "chambres": 3,
-                "salles_de_bain": 2,
-                "status": "disponible",
-                "equipements": ["Patio", "Terrasse", "Gardien", "Cuisine extérieure"],
-                "construit_en": 2015,
-                "est_featured": True,
-                "image_seed": "villa-ngor-06",
-            },
-            {
-                "titre": "Appartement 2 chambres - Saint-Louis",
-                "description": "Bel appartement dans l'ancienne ville historique de Saint-Louis. Architecture coloniale, hauts plafonds, charme unique.",
-                "prix": 18_000_000,
-                "type_bien": "appartement",
-                "loc_key": "Saint-Louis",
-                "surface": 90,
-                "chambres": 2,
-                "salles_de_bain": 1,
-                "status": "disponible",
-                "equipements": ["Climatisation", "Balcon"],
-                "construit_en": 2010,
-                "est_featured": False,
-                "image_seed": "appart-sl-07",
-            },
-            {
-                "titre": "Bureau commercial - Plateau",
-                "description": "Espace de bureau premium au cœur du Plateau. Open space modulable, salle de réunion, réception sécurisée 24/7.",
-                "prix": 120_000_000,
-                "type_bien": "bureau",
-                "loc_key": "Dakar_Plateau",
-                "surface": 300,
-                "chambres": 0,
-                "salles_de_bain": 4,
-                "status": "disponible",
-                "equipements": ["Climatisation centralisée", "Parking", "Ascenseur", "Gardiennage 24/7", "Générateur"],
-                "construit_en": 2023,
-                "est_featured": False,
-                "image_seed": "bureau-plateau-08",
-            },
-            {
-                "titre": "Terrain 1000m² bord de mer - Saly",
-                "description": "Exceptionnel terrain de 1000m² avec accès direct à la plage. Opportunité rare pour hôtel, villa de luxe ou résidence.",
-                "prix": 45_000_000,
-                "type_bien": "terrain",
-                "loc_key": "Mbour_Saly",
-                "surface": 1000,
-                "chambres": 0,
-                "salles_de_bain": 0,
-                "status": "disponible",
-                "equipements": ["Vue mer", "Accès plage", "Titre foncier"],
-                "construit_en": None,
-                "est_featured": True,
-                "image_seed": "terrain-saly-09",
-            },
-            {
-                "titre": "Villa 6 chambres avec jardin - Ziguinchor",
-                "description": "Grande villa familiale en Casamance. Jardin arboré de manguiers, forage, quartier résidentiel très tranquille.",
-                "prix": 55_000_000,
-                "type_bien": "villa",
-                "loc_key": "Ziguinchor",
-                "surface": 400,
-                "chambres": 6,
-                "salles_de_bain": 4,
-                "status": "disponible",
-                "equipements": ["Jardin", "Forage", "Climatisation", "Parking multiple"],
-                "construit_en": 2018,
-                "est_featured": False,
-                "image_seed": "villa-zig-10",
-            },
-            {
-                "titre": "Appartement standing - Mermoz",
-                "description": "Résidence standing avec ascenseur, interphone et parking souterrain. Appartement lumineux avec dressing.",
-                "prix": 32_000_000,
-                "type_bien": "appartement",
-                "loc_key": "Dakar_Mermoz",
-                "surface": 120,
-                "chambres": 2,
-                "salles_de_bain": 2,
-                "status": "disponible",
-                "equipements": ["Ascenseur", "Parking", "Interphone", "Dressing", "Climatisation"],
-                "construit_en": 2021,
-                "est_featured": False,
-                "image_seed": "appart-mermoz-11",
-            },
-            {
-                "titre": "Maison R+1 familiale - Thiès",
-                "description": "Maison sur 2 niveaux avec cour intérieure. Idéale pour grande famille. Proche écoles et marché central.",
-                "prix": 22_000_000,
-                "type_bien": "villa",
-                "loc_key": "Thiès_Kayar",
-                "surface": 250,
-                "chambres": 5,
-                "salles_de_bain": 3,
-                "status": "disponible",
-                "equipements": ["Cour intérieure", "Parking", "Gardien"],
-                "construit_en": 2017,
-                "est_featured": False,
-                "image_seed": "maison-thies-12",
-            },
-        ]
-
-        # ─── 4. Créer les biens ───
-        created_count = 0
-        for data in biens_data:
-            loc = localisations[data["loc_key"]]
-            bien, created = Bien.objects.get_or_create(
-                titre=data["titre"],
-                defaults={
-                    "description": data["description"],
-                    "prix": data["prix"],
-                    "type_bien": data["type_bien"],
-                    "localisation": loc,
-                    "surface": data["surface"],
-                    "chambres": data["chambres"],
-                    "salles_de_bain": data["salles_de_bain"],
-                    "status": data["status"],
-                    "equipements": data["equipements"],
-                    "proprietaire": proprio,
-                    "agent": agent,
-                    "construit_en": data["construit_en"],
-                    "est_featured": data["est_featured"],
-                },
-            )
-
-            if created:
-                created_count += 1
-                # ─── 5. Télécharger / générer les images ───
-                self._attach_images(bien, data["image_seed"])
-                self.stdout.write(self.style.SUCCESS(f"  🏠 {bien.titre}"))
-
-        self.stdout.write(self.style.SUCCESS(f"\n✅ {created_count} biens créés avec succès !"))
-        self.stdout.write(self.style.NOTICE("\n🔑 Identifiants de démo :"))
-        self.stdout.write(self.style.NOTICE("   Propriétaire : demo_proprio / demo1234"))
-        self.stdout.write(self.style.NOTICE("   Agent        : demo_agent / demo1234"))
-
-    def _attach_images(self, bien, seed):
-        """Télécharge une image réelle depuis Picsum ou génère une image de fallback."""
-        # Essayer de télécharger une image réaliste
-        urls = [
-            f"https://picsum.photos/seed/{seed}/800/600.jpg",
-            f"https://picsum.photos/seed/{seed}_2/800/600.jpg",
-            f"https://picsum.photos/seed/{seed}_3/400/300.jpg",
-        ]
-
-        for idx, url in enumerate(urls):
+    # ------------------------------------------------------------------ images
+    def _attacher_images(self, bien, urls):
+        """Télécharge chaque image ; la 1re devient l'image principale."""
+        nb = 0
+        slug = bien.titre.split(" — ")[0].lower()[:30].replace(" ", "-")
+        for ordre, url in enumerate(urls):
             try:
-                response = requests.get(url, timeout=10)
-                response.raise_for_status()
-
-                img = Image.open(BytesIO(response.content))
-                img = img.convert("RGB")
-
-                # Sauvegarder temporairement
-                buffer = BytesIO()
-                img.save(buffer, format="JPEG", quality=85)
-                buffer.seek(0)
-
-                filename = f"{seed}_{idx}.jpg"
-                image_bien = ImageBien(
-                    bien=bien,
-                    is_principale=(idx == 0),
-                    ordre=idx,
-                )
-                image_bien.image.save(filename, File(buffer), save=True)
-                image_bien.save()
-
-            except Exception as e:
-                # Fallback : générer une image colorée avec Pillow
-                self.stdout.write(self.style.WARNING(f"   ⚠️ Fallback image pour {seed}: {str(e)[:50]}"))
-                self._generate_fallback_image(bien, seed, idx, idx == 0)
-
-    def _generate_fallback_image(self, bien, seed, ordre, is_principale):
-        """Génère une image de fallback colorée."""
-        colors = {
-            "villa": (79, 70, 229),      # Indigo
-            "appartement": (16, 185, 129), # Emerald
-            "terrain": (245, 158, 11),     # Amber
-            "bureau": (99, 102, 241),      # Indigo clair
-        }
-        base_color = colors.get(bien.type_bien, (100, 116, 139))
-
-        img = Image.new("RGB", (800, 600), base_color)
-        draw = ImageDraw.Draw(img)
-
-        # Dessiner un toit stylisé
-        draw.polygon([(400, 150), (200, 350), (600, 350)], fill=(255, 255, 255, 30))
-        draw.rectangle([250, 350, 550, 500], fill=(255, 255, 255, 20))
-        draw.rectangle([370, 400, 430, 500], fill=(255, 255, 255, 40))
-
-        # Texte
-        try:
-            font = ImageFont.truetype("arial.ttf", 32)
-        except:
-            font = ImageFont.load_default()
-
-        text = f"Wuro Am\n{bien.type_bien.upper()}"
-        draw.text((400, 520), text, fill=(255, 255, 255), font=font, anchor="mm")
-
-        buffer = BytesIO()
-        img.save(buffer, format="JPEG", quality=90)
-        buffer.seek(0)
-
-        filename = f"fallback_{seed}_{ordre}.jpg"
-        image_bien = ImageBien(
-            bien=bien,
-            is_principale=is_principale,
-            ordre=ordre,
-        )
-        image_bien.image.save(filename, File(buffer), save=True)
-        image_bien.save()
+                fichier = telecharger_image(url)
+                image = ImageBien(bien=bien, is_principale=(ordre == 0), ordre=ordre)
+                image.image.save(f"{slug}-{ordre}.jpg", fichier, save=True)
+                nb += 1
+            except Exception as exc:
+                self.stdout.write(self.style.WARNING(
+                    f"    image KO ({bien.titre} #{ordre}) : {str(exc)[:70]}"
+                ))
+        return nb 
