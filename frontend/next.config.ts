@@ -1,5 +1,48 @@
 
 /** @type {import('next').NextConfig} */
+
+// V-07/SEC-05 (audit 2026-12) : le front ne renvoyait AUCUN en-tête de sécurité
+// (ni CSP, ni X-Frame-Options, ni nosniff) — seule la HSTS de Vercel était
+// présente. Bloc headers() ajouté : défense en profondeur contre le
+// clickjacking et toute future injection de script.
+// La CSP est calée sur les besoins réels de l'application :
+//  - images : Cloudinary, picsum/unsplash (placeholders), tuiles OpenStreetMap (Leaflet)
+//  - iframes : YouTube, Matterport, Kuula, OSM (visites virtuelles / cartes)
+//  - API : valeur de NEXT_PUBLIC_API_URL au build
+const API_URL = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/$/, "");
+
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:" +
+    [
+      "https://res.cloudinary.com",
+      "https://picsum.photos",
+      "https://fastly.picsum.photos",
+      "https://images.unsplash.com",
+      "https://plus.unsplash.com",
+      "https://*.tile.openstreetmap.org",
+      ...(API_URL.startsWith("http") ? [API_URL] : []),
+    ].join(" "),
+  "font-src 'self' data:",
+  "connect-src 'self'" + (API_URL.startsWith("http") ? " " + API_URL : ""),
+  "frame-src https://www.youtube.com https://www.youtube-nocookie.com https://my.matterport.com https://kuula.co https://www.openstreetmap.org",
+  "frame-ancestors 'none'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+].join("; ");
+
+const securityHeaders = [
+  { key: "Content-Security-Policy", value: CSP },
+  { key: "X-Frame-Options", value: "DENY" },
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+  // Micro et géolocalisation réservés à l'origine (enregistrement vocal, carte)
+  { key: "Permissions-Policy", value: "microphone=(self), geolocation=(self)" },
+];
+
 const nextConfig = {
    turbopack: {},
   images: {
@@ -52,6 +95,9 @@ const nextConfig = {
     ],
   },
 
+  async headers() {
+    return [{ source: "/:path*", headers: securityHeaders }];
+  },
 
   async redirects() {
     return [

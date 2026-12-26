@@ -121,7 +121,13 @@ export default async function Page({
 
   return (
     <>
-      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
+      {/* V-15 (audit 2026-12) : échappement de « < » — une chaîne contenant « </script> »
+          dans un champ alimenté par la base aurait fermé la balise et permis une
+          injection HTML (XSS différé). */}
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, "\\u003c") }}
+      />
       <QuartierDetail slug={slug} quartier={q} faq={faq} />
     </>
   );
