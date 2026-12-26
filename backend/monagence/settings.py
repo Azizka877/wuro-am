@@ -78,8 +78,42 @@ MIDDLEWARE = [
 
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
-# Previews Vercel (URL changeante) sans ouvrir l'API à tout *.vercel.app
-CORS_ALLOWED_ORIGIN_REGEXES = [r"^https://wuro-am.*\.vercel\.app$"]
+# ─── CORS : liste blanche stricte ─────────────────────────────────────────────
+# V-01 (audit 2026-12) : la regex ^https://wuro-am.*\.vercel\.app$ était
+# forgérable — Vercel attribue les sous-domaines au premier arrivé, n'importe qui
+# peut créer « wuro-am-attaque.vercel.app » et obtenir une origine approuvée
+# alors que CORS_ALLOW_CREDENTIALS=True et que le cookie de refresh est
+# SameSite=None → vol de session complet.
+# Les origines de production sont listées EXACTEMENT dans CORS_ALLOWED_ORIGINS.
+# Les previews Vercel (URL changeante à chaque branche) ne sont autorisées que si
+# on pose explicitement CORS_ALLOW_VERCEL_PREVIEWS=1 (dev/CI uniquement — ne JAMAIS
+# activer en production).
+CORS_ALLOWED_ORIGIN_REGEXES = []
+if os.getenv("CORS_ALLOW_VERCEL_PREVIEWS") == "1":
+    CORS_ALLOWED_ORIGIN_REGEXES = [r"^https://wuro-am.*\.vercel\.app$"]
+
+# ─── Cache partagé entre workers (V-05) ──────────────────────────────────────
+# Sans cache partagé, le throttling DRF compte par worker gunicorn : le plafond
+# réel était multiplié par le nombre de workers et jamais atteint (force brute).
+# DatabaseCache partage le compteur entre tous les workers. La table
+# wuro_cache_table est créée par la migration api.0001 (PostgreSQL) ou par
+# « python manage.py createcachetable ». En dev SQLite sans migration utile :
+# CACHE_BACKEND=locmem.
+if os.getenv("CACHE_BACKEND", "database") == "database":
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.db.DatabaseCache",
+            "LOCATION": "wuro_cache_table",
+            "KEY_PREFIX": "wuro",
+            "OPTIONS": {"MAX_ENTRIES": 20000},
+        }
+    }
+else:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+        }
+    }
 
 ROOT_URLCONF = 'monagence.urls'
 WSGI_APPLICATION = 'monagence.wsgi.application'
@@ -179,7 +213,20 @@ REST_FRAMEWORK = {
         'rest_framework.filters.SearchFilter',
         'rest_framework.filters.OrderingFilter',
     ],
-    "DEFAULT_THROTTLE_RATES": {"auth": "10/min", "refresh": "30/min", 'contact': '10/hour',},
+    # SEC-13 (audit 2026-12) : limitation globale — seule l'auth et le contact
+    # étaient plafonnés, création de biens/avis/messages entièrement libre.
+    "DEFAULT_THROTTLE_CLASSES": [
+        "rest_framework.throttling.AnonRateThrottle",
+        "rest_framework.throttling.UserRateThrottle",
+    ],
+    "DEFAULT_THROTTLE_RATES": {
+        "anon": "120/min",       # filet global par IP (spray multi-comptes)
+        "user": "300/min",       # filet global par utilisateur
+        "creation": "20/min",    # créations métier (biens, avis, messages)
+        "auth": "10/min",
+        "refresh": "30/min",
+        "contact": "10/hour",
+    },
 }
 
 # CORS
@@ -220,3 +267,7 @@ PAYDUNYA_MASTER_KEY = os.getenv('PAYDUNYA_MASTER_KEY', '')
 PAYDUNYA_PRIVATE_KEY = os.getenv('PAYDUNYA_PRIVATE_KEY', '')
 PAYDUNYA_TOKEN = os.getenv('PAYDUNYA_TOKEN', '')
 PAYDUNYA_DEBUG = os.getenv('PAYDUNYA_DEBUG', 'True') == 'True'
+# V-12/SEC-07 (audit 2026-12) : URL codée en dur sur le sandbox — les paiements
+# « de production » étaient des factures de test. Défaut = sandbox (choix sûr).
+# Avant tout passage en production : PAYDUNYA_BASE_URL=https://app.paydunya.com/api/v1
+PAYDUNYA_BASE_URL = os.getenv('PAYDUNYA_BASE_URL', 'https://app.paydunya.com/sandbox-api/v1')
