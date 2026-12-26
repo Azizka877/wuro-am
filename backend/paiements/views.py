@@ -2,10 +2,12 @@ from rest_framework import generics, permissions, status
 from rest_framework.response import Response
 from rest_framework.decorators import api_view, permission_classes
 from django.shortcuts import get_object_or_404
+from django.db import transaction
 from .models import PaiementVisite
 from .serializers import PaiementVisiteSerializer, InitierPaiementSerializer
 from .services import creer_facture_visite, verifier_statut_paydunya, creer_rdv_apres_paiement
 from biens.models import Bien, RendezVous
+import hmac
 import os
 from datetime import timedelta
 from django.utils import timezone
@@ -39,43 +41,49 @@ def initier_paiement(request):
     
     
     # 🔒 Créneau encore libre ? On ne laisse JAMAIS payer pour un créneau pris.
-    if RendezVous.objects.filter(
-        agent=bien.agent, date=date_visite, heure=heure_visite,
-        statut__in=['en_attente', 'confirme'],
-    ).exists():
-        return Response(
-            {'error': "Ce créneau vient d'être pris. Choisissez un autre horaire."},
-            status=400,
+    # SEC-12 (audit 2026-12) : vérification-puis-action non atomique — deux
+    # requêtes simultanées pouvaient franchir le contrôle avant la première
+    # écriture et payer le même créneau. Le verrou sur la ligne du bien sérialise
+    # les initiations concurrentes pour ce bien.
+    with transaction.atomic():
+        Bien.objects.select_for_update().get(pk=bien.pk)
+        if RendezVous.objects.filter(
+            agent=bien.agent, date=date_visite, heure=heure_visite,
+            statut__in=['en_attente', 'confirme'],
+        ).exists():
+            return Response(
+                {'error': "Ce créneau vient d'être pris. Choisissez un autre horaire."},
+                status=400,
+            )
+
+        recent = timezone.now() - timedelta(hours=2)
+
+        # Nettoyage : les vieux en_attente deviennent echoue (pas de "en attente" éternel dans l'historique)
+        PaiementVisite.objects.filter(
+            user=request.user, bien=bien, status='en_attente', created_at__lt=recent,
+        ).update(status='echoue')
+
+        existing = PaiementVisite.objects.filter(
+            user=request.user, bien=bien, status='en_attente',
+            created_at__gte=recent,
+        ).exclude(paydunya_invoice_url='').first()
+
+        if existing:
+            if existing.date_visite == date_visite and existing.heure_visite == heure_visite:
+                return Response({'paiement': PaiementVisiteSerializer(existing).data,
+                                 'invoice_url': existing.paydunya_invoice_url})
+            existing.status = 'echoue'
+            existing.save(update_fields=['status'])
+
+        paiement = PaiementVisite.objects.create(
+            user=request.user,
+            bien=bien,
+            montant=5000,
+            telephone=serializer.validated_data.get('telephone', ''),
+            date_visite=date_visite,
+            heure_visite=heure_visite,
+            notes=serializer.validated_data.get('notes', ''),
         )
-
-    recent = timezone.now() - timedelta(hours=2)
-
-    # Nettoyage : les vieux en_attente deviennent echoue (pas de "en attente" éternel dans l'historique)
-    PaiementVisite.objects.filter(
-        user=request.user, bien=bien, status='en_attente', created_at__lt=recent,
-    ).update(status='echoue')
-
-    existing = PaiementVisite.objects.filter(
-        user=request.user, bien=bien, status='en_attente',
-        created_at__gte=recent,
-    ).exclude(paydunya_invoice_url='').first()
-
-    if existing:
-        if existing.date_visite == date_visite and existing.heure_visite == heure_visite:
-            return Response({'paiement': PaiementVisiteSerializer(existing).data,
-                             'invoice_url': existing.paydunya_invoice_url})
-        existing.status = 'echoue'
-        existing.save(update_fields=['status'])
-
-    paiement = PaiementVisite.objects.create(
-        user=request.user,
-        bien=bien,
-        montant=5000,
-        telephone=serializer.validated_data.get('telephone', ''),
-        date_visite=date_visite,
-        heure_visite=heure_visite,
-        notes=serializer.validated_data.get('notes', ''),
-    )
 
     front = os.getenv('FRONTEND_URL', 'http://localhost:3000')
     return_url = f"{front}/biens/{bien.id}/reservation/retour?ref={paiement.id}"
@@ -116,16 +124,23 @@ def webhook_paydunya(request):
         return Response({'status': 'not_found'}, status=404)
 
     # 🔒 le webhook ne vaut QUE pour le token stocké à l'initiation
-    if not paiement.paydunya_token or (token and token != paiement.paydunya_token):
+    # SEC-11 (audit 2026-12) : comparaison en temps constant (hmac.compare_digest)
+    # — encodée en bytes : compare_digest n'accepte que l'ASCII côté str.
+    if not paiement.paydunya_token or (
+        token and not hmac.compare_digest(
+            token.encode(), paiement.paydunya_token.encode()
+        )
+    ):
         return Response({'status': 'ignored'}, status=200)
 
     etat = verifier_statut_paydunya(paiement.paydunya_token)  # ← toujours le token stocké
     if etat is None:
-        etat_payload = str(invoice.get('status', '')).lower()
-        if etat_payload == 'completed':
-            # PayDunya injoignable : on NE CROIT PAS le payload, on laisse en_attente
-            return Response({'status': 'pending_verification'}, status=200)
-        etat = etat_payload  
+        # V-13/SEC-11 (audit 2026-12) : PayDunya injoignable — on ne croit
+        # AUCUN statut du payload. Les anciens états « cancelled/failed » du
+        # corps permettaient à un attaquant de faire échouer les paiements en
+        # attente d'autres utilisateurs pendant une panne. Tout doute =
+        # pending_verification ; seuls les statuts vérifiés serveur sont appliqués.
+        return Response({'status': 'pending_verification'}, status=200)
         
     if etat == 'completed' and paiement.status != 'paye':
         # 1️⃣ d'abord le statut (le helper exige status='paye')

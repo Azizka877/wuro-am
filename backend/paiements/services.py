@@ -1,12 +1,18 @@
 import os
 import requests
 from django.db import IntegrityError, transaction
+from django.conf import settings
 from biens.models import RendezVous  
 from datetime import timedelta
 from django.utils import timezone
 
-PAYDUNYA_BASE_URL = "https://app.paydunya.com/sandbox-api/v1"  # Sandbox
-# En production : "https://app.paydunya.com/api/v1"
+# V-12/SEC-07 (audit 2026-12) : l'URL était codée en dur sur le sandbox — les
+# paiements « de production » étaient des factures de test. L'URL est désormais
+# pilotée par la variable d'environnement PAYDUNYA_BASE_URL (défaut : sandbox,
+# choix sûr). Passage en production : PAYDUNYA_BASE_URL=https://app.paydunya.com/api/v1
+PAYDUNYA_BASE_URL = getattr(
+    settings, "PAYDUNYA_BASE_URL", "https://app.paydunya.com/sandbox-api/v1"
+)
 
 HEADERS = {
     "Content-Type": "application/json",
