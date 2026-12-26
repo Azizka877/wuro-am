@@ -69,10 +69,9 @@ class RegisterSerializer(serializers.ModelSerializer):
         model = User
         fields = [
             'username', 'email', 'password', 'first_name',
-            'last_name', 'telephone', 'ville', 'est_agent'
+            'last_name', 'telephone', 'ville'
         ]
         extra_kwargs = {
-            'est_agent': {'default': False},
             'first_name': {'required': False},
             'last_name': {'required': False},
             'telephone': {'required': False},
