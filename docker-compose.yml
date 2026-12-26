@@ -28,7 +28,10 @@ services:
       - "8000:8000"
     environment:
       - DEBUG=True
-      - SECRET_KEY=dev-secret-key-change-in-production
+      # SEC-14 (audit 2026-12) : l'ancienne valeur publiée au dépôt était
+      # réutilisable en production si on copiait le fichier tel quel. Clé de DEV
+      # uniquement — en production, générer une clé aléatoire de 50+ caractères.
+      - SECRET_KEY=dev-only-3f9c1a7be5d248f0b6c93e7d2a51f08c4e6b9d7a1c05f38e2b64d907
       - DB_NAME=monagence_db
       - DB_USER=monagence
       - DB_PASSWORD=monagence
