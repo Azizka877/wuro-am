@@ -1,10 +1,15 @@
-Django>=5.0,<5.1
-djangorestframework>=3.14.0
+# V-03 (audit 2026-12) : la branche 5.0 était en fin de vie (22 CVE, plus aucun
+# correctif depuis avril 2025) → migration vers la LTS 5.2 activement supportée.
+Django>=5.2,<5.3
+djangorestframework>=3.18.2
 django-cors-headers>=4.3.0
 django-filter>=23.5
-Pillow>=10.1.0
+# V-18 (audit 2026-12) : CVE-2026-137940 sans correctif publié à ce jour sur la
+# 13.0.0 — borne ouverte en amont : dès qu'une 13.0.1 sort, `pip install -U`
+# la prendra automatiquement au prochain build.
+Pillow>=13.0.0
 python-dotenv>=1.0.0
-djangorestframework-simplejwt>=5.3.0
+djangorestframework-simplejwt>=5.5.0
 psycopg2-binary>=2.9.9
 phonenumbers==9.0.42
 django-cloudinary-storage==0.3.0
