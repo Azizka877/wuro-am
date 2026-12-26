@@ -17,8 +17,9 @@ from .filters import BienFilter
 from conversations.models import Message
 from django.db.models import Q,  Sum 
 from django.shortcuts import get_object_or_404
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from rest_framework.exceptions import ValidationError
+from users.throttles import CreationRateThrottle
 import logging  
 
 logger = logging.getLogger(__name__)
@@ -53,6 +54,14 @@ class FavoriViewSet(viewsets.ModelViewSet):
         return Favori.objects.filter(user=self.request.user).select_related(
             'bien__localisation', 'bien__agent__verification'
         ).prefetch_related('bien__images')
+
+    def perform_create(self, serializer):
+        # V-11 (audit 2026-12) : l'utilisateur est forcé côté serveur et un
+        # doublon renvoie une erreur 400 propre au lieu d'un 500 (IntegrityError).
+        try:
+            serializer.save(user=self.request.user)
+        except IntegrityError:
+            raise ValidationError("Ce bien est déjà dans vos favoris.")
 
 
 class BienViewSet(viewsets.ModelViewSet):
@@ -92,6 +101,12 @@ class BienViewSet(viewsets.ModelViewSet):
         if self.action in ['list', 'retrieve', 'featured', 'recommandations', 'taux_change']:
             return [permissions.AllowAny()]
         return [permissions.IsAuthenticated()]
+    
+    def get_throttles(self):
+        # SEC-13 (audit 2026-12) : plafond dédié à la création d'annonces (spam).
+        if self.action == 'create':
+            return [CreationRateThrottle()]
+        return super().get_throttles()
     
     def perform_create(self, serializer):
         serializer.save(
@@ -373,6 +388,25 @@ class AvisViewSet(viewsets.ModelViewSet):
     
     def perform_create(self, serializer):
         serializer.save(auteur=self.request.user)
+
+    def _verifier_proprietaire(self, avis):
+        """V-04/SEC-02 (audit 2026-12) : BOLA — n'importe quel inscrit pouvait
+        modifier ou supprimer l'avis d'un autre (PATCH 200 / DELETE 204 vérifiés
+        en production). Seul l'auteur (ou le staff pour la modération) est
+        autorisé ; tout le reste reçoit 403."""
+        user = self.request.user
+        if not (user.is_staff or avis.auteur == user):
+            raise PermissionDenied(
+                "Seul l'auteur d'un avis peut le modifier ou le supprimer."
+            )
+
+    def perform_update(self, serializer):
+        self._verifier_proprietaire(serializer.instance)
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        self._verifier_proprietaire(instance)
+        instance.delete()
 
 
 

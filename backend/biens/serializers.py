@@ -125,8 +125,6 @@ class BienListSerializer(serializers.ModelSerializer):
 class BienDetailSerializer(serializers.ModelSerializer):
     localisation = LocalisationDetailSerializer(read_only=True) 
     images = ImageBienSerializer(many=True, read_only=True)
-    proprietaire = serializers.StringRelatedField()
-    proprietaire_id = serializers.IntegerField(source="proprietaire.id", read_only=True)
     agent_nom = serializers.CharField(source='agent.get_full_name', read_only=True)
     agent_verification = serializers.CharField(source='agent.verification.statut', read_only=True, default=None)
     agent_telephone = serializers.CharField(source='agent.telephone', read_only=True)
@@ -134,17 +132,56 @@ class BienDetailSerializer(serializers.ModelSerializer):
     
     latitude = serializers.FloatField(source="localisation.latitude", read_only=True, default=None)
     longitude = serializers.FloatField(source="localisation.longitude", read_only=True, default=None)
+
+    # SEC-08 (audit 2026-12) : fields='__all__' exposait publiquement le nom du
+    # propriétaire privé, son id et les métadonnées de cycle de vie (deleted_at,
+    # date_modification, is_active). Le propriétaire n'est visible que de lui-
+    # même, de son agent et du staff ; les métadonnées sortent de la réponse.
+    proprietaire = serializers.SerializerMethodField()
+    proprietaire_id = serializers.SerializerMethodField()
     
     class Meta:
         model = Bien
-        fields = '__all__'
+        fields = [
+            'id', 'titre', 'description', 'prix', 'type_bien', 'type_transaction',
+            'localisation', 'images', 'surface', 'chambres', 'salles_de_bain',
+            'status', 'equipements', 'construit_en', 'url_visite_virtuelle',
+            'video_url', 'date_creation', 'est_featured',
+            'agent_nom', 'agent_verification', 'agent_telephone', 'agent_whatsapp',
+            'latitude', 'longitude', 'proprietaire', 'proprietaire_id',
+        ]
+
+    def _voir_proprietaire(self, obj) -> bool:
+        request = self.context.get('request')
+        user = getattr(request, 'user', None)
+        if not (user and user.is_authenticated):
+            return False
+        return user.is_staff or obj.proprietaire_id == user.id or obj.agent_id == user.id
+
+    def get_proprietaire(self, obj):
+        if not self._voir_proprietaire(obj):
+            return None
+        return obj.proprietaire.get_full_name() or obj.proprietaire.username
+
+    def get_proprietaire_id(self, obj):
+        return obj.proprietaire_id if self._voir_proprietaire(obj) else None
 
 class FavoriSerializer(serializers.ModelSerializer):
     bien = BienListSerializer(read_only=True)
+    # V-11 (audit 2026-12) : aucun champ inscriptible → POST /api/favoris/
+    # levait une IntegrityError (500). bien_id est désormais le champ d'entrée,
+    # filtré sur les biens actifs ; l'utilisateur reste forcé côté vue.
+    bien_id = serializers.PrimaryKeyRelatedField(
+        queryset=Bien.objects.filter(is_active=True), write_only=True
+    )
     
     class Meta:
         model = Favori
-        fields = ['id', 'bien', 'date_ajout']
+        fields = ['id', 'bien', 'bien_id', 'date_ajout']
+
+    def create(self, validated_data):
+        validated_data['bien'] = validated_data.pop('bien_id')
+        return super().create(validated_data)
 
 
 
@@ -229,11 +266,26 @@ class AvisSerializer(serializers.ModelSerializer):
     
     def validate(self, data):
         request = self.context.get('request')
+
+        # SEC-09 (audit 2026-12) : l'agent ou le propriétaire du bien pouvait
+        # s'auto-attribuer des notes (fausses évaluations).
         if request and request.method == 'POST':
             bien = data.get('bien')
-            if Avis.objects.filter(bien=bien, auteur=request.user).exists():
+            if bien and (bien.agent == request.user or bien.proprietaire == request.user):
+                raise serializers.ValidationError(
+                    "Vous ne pouvez pas laisser un avis sur votre propre bien."
+                )
+            if bien and Avis.objects.filter(bien=bien, auteur=request.user).exists():
                 raise serializers.ValidationError(
                     "Vous avez déjà laissé un avis sur ce bien."
+                )
+
+        # V-04 (audit 2026-12) : un PATCH ne doit pas déplacer l'avis vers un
+        # autre bien (falsification croisée).
+        if request and request.method in ('PATCH', 'PUT') and self.instance:
+            if 'bien' in data and data['bien'] != self.instance.bien:
+                raise serializers.ValidationError(
+                    "Le bien d'un avis ne peut pas être modifié."
                 )
         return data
 
@@ -352,21 +404,31 @@ class ReservationSerializer(serializers.ModelSerializer):
         debut = validated_data['date_debut']
         fin = validated_data['date_fin']
         
-        # Calculer le prix total
-        nuits = Disponibilite.objects.filter(
-            bien=bien,
-            date__range=[debut, fin],
-            est_reserve=False
-        )
-        prix_total = sum(n.prix_nuit for n in nuits)
-        
-        reservation = Reservation.objects.create(
-            **validated_data,
-            client=self.context['request'].user,
-            prix_total=prix_total
-        )
-        
-        # Bloquer les dates
-        nuits.update(est_reserve=True)
+        # SEC-12 (audit 2026-12) : la vérification-puis-action n'était pas
+        # atomique — deux requêtes simultanées pouvaient réserver le même
+        # créneau payé. select_for_update() verrouille les lignes de
+        # disponibilité jusqu'à la fin de la transaction.
+        with transaction.atomic():
+            nuits = list(Disponibilite.objects.select_for_update().filter(
+                bien=bien,
+                date__range=[debut, fin],
+                est_reserve=False
+            ))
+            if len(nuits) < (fin - debut).days + 1:
+                raise serializers.ValidationError("Certaines dates sont déjà réservées.")
+
+            prix_total = sum(n.prix_nuit for n in nuits)
+            # « client » arrive dans validated_data via perform_create → on le
+            # retire pour le repasser explicitement (sinon doublon de kwarg).
+            validated_data.pop('client', None)
+            reservation = Reservation.objects.create(
+                **validated_data,
+                client=self.context['request'].user,
+                prix_total=prix_total
+            )
+            # Bloquer les dates
+            Disponibilite.objects.filter(
+                pk__in=[n.pk for n in nuits]
+            ).update(est_reserve=True)
         
         return reservation
