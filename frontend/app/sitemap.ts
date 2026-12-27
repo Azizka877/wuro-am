@@ -6,7 +6,7 @@ const API = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000";
 export const revalidate = 86400; // régénéré chaque jour
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const statiques: MetadataRoute.Sitemap = ["", "/quartiers"].map((p) => ({
+  const statiques: MetadataRoute.Sitemap = ["", "/quartiers", "/confidentialite", "/conditions"].map((p) => ({
     url: `${SITE}${p}`,
     lastModified: new Date(),
   }));

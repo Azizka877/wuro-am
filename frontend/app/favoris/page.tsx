@@ -61,7 +61,8 @@ export default function FavorisPage() {
     );
   }
 
-  const items = favoris?.results ?? favoris ?? [];
+  // La normalisation paginée/brute se fait désormais dans useFavoris.
+  const items = favoris ?? [];
 
   return (
     <main className="min-h-screen bg-surface">
@@ -106,7 +107,7 @@ export default function FavorisPage() {
           </motion.div>
         ) : (
           <div className="grid md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-            {items.map((fav: any, index: number) => {
+            {items.map((fav, index) => {
               const property = fav.bien;
               if (!property) return null;
 

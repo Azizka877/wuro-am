@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { useAuthStore } from "@/stores/auth-store";
 import {
   useMarquerLue,
   useNotifications,
@@ -26,7 +27,12 @@ function tempsRelatif(iso: string): string {
 export default function PopoverNotifications({ isAuthenticated }: { isAuthenticated: boolean }) {
   const router = useRouter();
   const [ouvert, setOuvert] = useState(false);
-  const { data: notifications = [] } = useNotifications({ enabled: isAuthenticated });
+  const { hydrated, bootReady } = useAuthStore();
+  // Attendre que SessionBootstrap ait restauré un access token valide : sinon
+  // la requête part sans Authorization et l'API répond 401 à chaque rechargement.
+  const { data: notifications = [] } = useNotifications({
+    enabled: isAuthenticated && hydrated && bootReady,
+  });
   const marquerLue = useMarquerLue();
   const toutMarquerLu = useToutMarquerLu();
 

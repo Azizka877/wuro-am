@@ -11,15 +11,22 @@ interface Favori {
     localisation: { ville: string; quartier: string };
     image_principale: string | null;
     type_bien: string;
+    type_transaction: string;
     surface: number;
+    chambres: number;
+    salles_de_bain: number;
+    status: string;
   };
   date_ajout: string;
 }
 
+// Le backend pagine la liste (PageNumberPagination) : la réponse est soit
+// un tableau brut, soit { count, next, previous, results }. On normalise
+// dans le queryFn, comme use-notifications.ts.
 const favorisApi = {
-  list: async () => {
-    const { data } = await api.get("/favoris/");
-    return data;
+  list: async (): Promise<Favori[]> => {
+    const { data } = await api.get<Favori[] | { results: Favori[] }>("/favoris/");
+    return Array.isArray(data) ? data : (data.results ?? []);
   },
   remove: async (id: number) => {
     await api.delete(`/favoris/${id}/`);
@@ -27,12 +34,16 @@ const favorisApi = {
 };
 
 export function useFavoris() {
-  const { isAuthenticated } = useAuthStore();
+  const { isAuthenticated, hydrated, bootReady } = useAuthStore();
 
   return useQuery({
     queryKey: ["favoris"],
     queryFn: favorisApi.list,
-    enabled: isAuthenticated,
+    // Ne pas requêter sur un isAuthenticated « optimiste » (user réhydraté
+    // du localStorage mais access token absent, en mémoire vive seulement) :
+    // on attend que SessionBootstrap ait restauré la session, sinon la
+    // requête part sans token et l'API répond 401 au boot.
+    enabled: isAuthenticated && hydrated && bootReady,
   });
 }
 
@@ -50,13 +61,11 @@ export function useRemoveFavori() {
 
 export function useIsFavori(bienId: number) {
   const { data } = useFavoris();
-  const favoris = data?.results ?? data ?? [];
-  const favori = favoris.find((f: any) => f.bien?.id === bienId);
+  const favori = (data ?? []).find((f) => f.bien?.id === bienId);
   return { isFavori: !!favori, favoriId: favori?.id };
 }
 
 export function useFavorisCount() {
   const { data } = useFavoris();
-  const favoris = data?.results ?? data ?? [];
-  return Array.isArray(favoris) ? favoris.length : 0;
+  return data?.length ?? 0;
 }
