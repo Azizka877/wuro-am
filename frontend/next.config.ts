@@ -11,11 +11,20 @@
 //  - API : valeur de NEXT_PUBLIC_API_URL au build
 const API_URL = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/$/, "");
 
+// V-07b (correctif CSP) : une source CSP ne doit JAMAIS contenir de chemin.
+// `https://host/api` ne matche que ce chemin exact → le navigateur bloque
+// tout appel vers /api/biens/, /api/auth/, etc. On ne garde que l'origine.
+const API_ORIGIN = API_URL.startsWith("http")
+  ? new URL(API_URL).origin
+  : "";
+
 const CSP = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline'",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:" +
+  // N-B : `blob:` doit rester une source à part entière — ne pas la coller
+  // à l'hôte suivant (blob:https://... est invalide et serait ignoré).
+  "img-src 'self' data: blob: " +
     [
       "https://res.cloudinary.com",
       "https://picsum.photos",
@@ -23,10 +32,10 @@ const CSP = [
       "https://images.unsplash.com",
       "https://plus.unsplash.com",
       "https://*.tile.openstreetmap.org",
-      ...(API_URL.startsWith("http") ? [API_URL] : []),
+      ...(API_ORIGIN ? [API_ORIGIN] : []),
     ].join(" "),
   "font-src 'self' data:",
-  "connect-src 'self'" + (API_URL.startsWith("http") ? " " + API_URL : ""),
+  "connect-src 'self'" + (API_ORIGIN ? " " + API_ORIGIN : ""),
   "frame-src https://www.youtube.com https://www.youtube-nocookie.com https://my.matterport.com https://kuula.co https://www.openstreetmap.org",
   "frame-ancestors 'none'",
   "object-src 'none'",
@@ -46,7 +55,7 @@ const securityHeaders = [
 const nextConfig = {
    turbopack: {},
   images: {
-    // Autoriser les IPs locales (localhost, 127.0.0.1) en dev
+    // Autoriser les IPs locaux (localhost, 127.0.0.1) en dev
     dangerouslyAllowSVG: true,
     contentSecurityPolicy: "default-src 'self'; script-src 'none'; sandbox;",
     
