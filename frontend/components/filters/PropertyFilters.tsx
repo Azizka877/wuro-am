@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { useRouter, useSearchParams, usePathname  } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
-import { X, Search, MapPin, RotateCcw } from "lucide-react";
+import { X, Search, MapPin, RotateCcw, SlidersHorizontal } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -57,6 +57,11 @@ export default function PropertyFilters() {
   ]);
   const [openLocation, setOpenLocation] = useState(false);
   const [locationQuery, setLocationQuery] = useState("");
+
+  // Panneau avancé (prix, surface, chambres) : replié par défaut en mobile —
+  // ouvert il remplissait l'écran et masquait la liste des biens.
+  // Au-delà de md, il reste toujours visible (classe md:grid).
+  const [panneauAvanceOuvert, setPanneauAvanceOuvert] = useState(false);
 
   const { data: locations = [] } = useLocalisationSearch(locationQuery);
 
@@ -198,7 +203,21 @@ export default function PropertyFilters() {
         </AnimatePresence>
       </div>
 
-      <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-6 p-4 bg-muted/30 rounded-xl border border-border">
+      {/* Toggle des filtres avancés — mobile uniquement (md:hidden) */}
+      <button
+        onClick={() => setPanneauAvanceOuvert((o) => !o)}
+        className="md:hidden flex items-center justify-center gap-2 w-full px-3 py-2 rounded-lg text-sm font-medium border border-border bg-muted/40 text-muted-foreground"
+        aria-expanded={panneauAvanceOuvert}
+      >
+        <SlidersHorizontal size={14} />
+        {panneauAvanceOuvert
+          ? "Masquer les filtres avancés"
+          : "Filtres avancés (prix, surface, chambres)"}
+      </button>
+
+      <div
+        className={`${panneauAvanceOuvert ? "grid" : "hidden"} md:grid md:grid-cols-2 lg:grid-cols-3 gap-6 p-4 bg-muted/30 rounded-xl border border-border`}
+      >
         <RangeSlider
           label="Fourchette de prix (FCFA)"
           min={0} max={MAX_PRICE} step={5_000_000}
